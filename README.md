@@ -1,1 +1,292 @@
-# core
+# FlowCore
+
+**Yeni nesil workflow otomasyon ve orkestrasyon platformu.**
+
+FlowCore, iş süreçlerini görsel bir editörde node'lar ve bağlantılarla tasarlamayı, bu süreçleri dağıtık worker'lar üzerinde güvenilir şekilde çalıştırmayı ve her adımı izleyip geriye dönük incelemeyi sağlayan bir platformdur. n8n ve Temporal gibi araçlardan ilham alır; görsel tasarımın kolaylığını, dayanıklı bir execution motorunun güvenilirliğiyle birleştirir.
+
+> **Durum:** Tasarım aşaması. Geliştirme planı için [docs/ROADMAP.md](docs/ROADMAP.md).
+> Trunçgil Teknoloji bünyesinde staj projesi olarak geliştirilmektedir.
+
+---
+
+## İçindekiler
+
+- [Ne işe yarar?](#ne-işe-yarar)
+- [Örnek senaryolar](#örnek-senaryolar)
+- [Temel kavramlar](#temel-kavramlar)
+- [Nasıl çalışır?](#nasıl-çalışır)
+- [Öne çıkan özellikler](#öne-çıkan-özellikler)
+- [Node kütüphanesi](#node-kütüphanesi)
+- [Mimari](#mimari)
+- [Teknoloji yığını](#teknoloji-yığını)
+- [Arayüz](#arayüz)
+- [Güvenlik](#güvenlik)
+- [Tasarım ilkeleri](#tasarım-ilkeleri)
+- [Yol haritası](#yol-haritası)
+- [Katkı kuralları](#katkı-kuralları)
+
+---
+
+## Ne işe yarar?
+
+Şirketlerde birçok iş, farklı sistemler arasında veri taşıyan, koşullara göre karar veren ve zaman zaman insan onayı bekleyen adımlardan oluşur. Bu süreçler genellikle ya elle yapılır ya da her biri için ayrı, bakımı zor script'ler yazılır.
+
+FlowCore bu süreçleri **tek bir platformda** tanımlamayı ve yönetmeyi sağlar:
+
+- **Tasarla:** Kod yazmadan, sürükle-bırak editörde akışı oluştur.
+- **Çalıştır:** Akış bir webhook, zamanlayıcı veya manuel tetikleme ile başlar; adımlar worker'larda paralel ve dayanıklı şekilde çalışır.
+- **İzle:** Her adımın girdisi, çıktısı, süresi ve hatası kaydedilir; canlı olarak görülebilir.
+- **Toparla:** Hatalar türüne göre otomatik tekrar denenir; kurtarılamayanlar ayrı bir kuyrukta manuel müdahaleye bekletilir.
+- **Geliştir:** Akışlar Git benzeri sürümlenir; değişiklikler canlıya alınmadan önce simüle edilir ve test ortamında denenir.
+
+Basit bir "A olunca B'yi yap" aracından farkı: FlowCore yalnızca adımları birbirine bağlamaz, **bu adımların nasıl çalışacağını, kaynakların nasıl paylaşılacağını ve hata durumunda sistemin nasıl toparlanacağını** da yönetir.
+
+---
+
+## Örnek senaryolar
+
+**Ödeme onay süreci**
+Bir sipariş webhook'u gelir → tutar kontrol edilir → 10.000 TL üzerindeyse yöneticiye onay isteği düşer → onaylanırsa ödeme API'si çağrılır ve müşteriye e-posta gider; reddedilirse sipariş iptal edilir. Onay beklerken hiçbir worker meşgul edilmez; 24 saat içinde yanıt gelmezse süre aşımı politikası devreye girer.
+
+**Veri senkronizasyonu**
+Her gece 02:00'de CRM'den yeni müşteriler çekilir → CSV'ye dönüştürülür → doğrulanır → PostgreSQL'e yazılır. Hatalı kayıtlar ayrılır, rapor e-posta ile gönderilir.
+
+**Olay tabanlı bildirim**
+Bir izleme sisteminden gelen alarm → önceliğe göre Switch → kritikse Telegram'a anlık mesaj, değilse günlük özete eklenir.
+
+**API entegrasyonu**
+Üç farklı servisten paralel veri çekilir → Merge ile birleştirilir → dönüştürülüp tek bir yanıt olarak dış sisteme iletilir. Servislerden biri geçici hata verirse yalnızca o adım tekrar denenir.
+
+---
+
+## Temel kavramlar
+
+| Kavram | Açıklama |
+|---|---|
+| **Workspace** | Kullanıcıların, workflow'ların ve kimlik bilgilerinin izole edildiği çalışma alanı. Bir ekip veya proje. |
+| **Workflow** | Node'lar ve aralarındaki bağlantılardan oluşan iş akışı. Yönlü, döngüsüz bir graf (DAG). |
+| **Workflow Version** | Workflow'un değişmez bir anlık görüntüsü. Her execution belirli bir sürüme bağlıdır. |
+| **Node** | Akıştaki tek bir adım: HTTP isteği, koşul, veri dönüşümü, onay bekleme vb. |
+| **Trigger** | Workflow'u başlatan özel node: manuel, webhook, zamanlayıcı, HTTP event. |
+| **Execution** | Bir workflow'un tek bir çalıştırılması. Benzersiz ID, durum ve tam geçmiş taşır. |
+| **Node Run** | Bir node'un bir execution içindeki tek bir denemesi; girdi, çıktı, süre ve hata kaydıyla. |
+| **Worker** | Node görevlerini kuyruktan alıp çalıştıran bağımsız süreç. Yatay olarak ölçeklenir. |
+
+---
+
+## Nasıl çalışır?
+
+```mermaid
+sequenceDiagram
+    participant T as Trigger (Webhook / Cron / Manuel)
+    participant API as API
+    participant O as Orchestrator
+    participant Q as Queue (Redis Streams)
+    participant W as Worker
+    participant DB as PostgreSQL
+
+    T->>API: Olay gelir
+    API->>DB: Execution oluştur (idempotency kontrolü)
+    API->>O: Execution başlat
+    O->>O: DAG'ı derle, hazır node'ları bul
+    O->>Q: Hazır node görevlerini kuyruğa at
+    Q->>W: Görevi teslim et
+    W->>W: Node'u çalıştır (timeout, retry politikası)
+    W->>DB: Node Run sonucunu kaydet
+    W->>Q: Sonuç event'i + ack
+    Q->>O: Sonuç event'i
+    O->>O: Bağımlılıkları çözülen yeni node'ları bul
+    O->>Q: Sonraki görevler...
+    O->>DB: Execution tamamlandı
+```
+
+1. **Tetikleme:** Bir olay geldiğinde execution oluşturulur. Aynı olay tekrar gelirse idempotency anahtarı sayesinde ikinci execution açılmaz.
+2. **Derleme:** Workflow tanımı DAG'a dönüştürülür, bağımlılıklar çıkarılır.
+3. **Zamanlama:** Orchestrator, bütün bağımlılıkları tamamlanmış node'ları kuyruğa atar. Birbirinden bağımsız node'lar aynı anda çalışır.
+4. **Çalıştırma:** Worker görevi alır, node'u timeout ve kaynak limitleri içinde çalıştırır, sonucu kalıcı olarak yazar.
+5. **İlerleme:** Her sonuç yeni node'ların önünü açar. Koşullu dallarda seçilmeyen kollar `skipped` olarak işaretlenir.
+6. **Bekleme:** Onay veya zamanlı bekleme gereken node'larda execution `waiting` durumuna geçer ve worker serbest bırakılır; olay geldiğinde kaldığı yerden devam eder.
+7. **Hata:** Hata türüne göre tekrar denenir (exponential backoff); deneme hakkı biterse görev Dead Letter Queue'ya düşer.
+
+**Teslim garantisi:** Sistem *at-least-once* (en az bir kez) teslimat üzerine kuruludur. Bir görev nadiren de olsa iki kez çalışabilir; bu durum idempotency mekanizmalarıyla güvenli hâle getirilir. *Exactly-once* garantisi verilmez, verilmiş gibi davranılmaz.
+
+---
+
+## Öne çıkan özellikler
+
+### Time Travel Debugging
+Her node'un girdi ve çıktısı saklanır. Geçmişteki bir execution açılıp herhangi bir adımına gidilebilir, o adımdan itibaren **önceki verilerle yeni bir execution** başlatılabilir ve iki execution arasındaki farklar node bazında karşılaştırılabilir. Hatayı yeniden üretmek için olayın tekrar gelmesini beklemek gerekmez.
+
+### Intelligent Retry & Recovery
+Her hata aynı muamele görmez. Ağ zaman aşımı gibi geçici hatalar artan aralıklarla tekrar denenir; yetkisiz erişim gibi kalıcı hatalarda boşuna denenmez. Başarısız bir execution'da yalnızca hatalı node'lar yeniden çalıştırılabilir. Kurtarılamayan görevler Dead Letter Queue'da toplanır, buradan incelenip yeniden kuyruğa alınabilir.
+
+### Workflow Branching & Version Control
+Workflow'lar Git mantığıyla yönetilir: sürüm geçmişi, iki sürüm arası yapısal fark (eklenen / silinen / değişen node ve bağlantılar), branch açma ve eski sürüme dönme. Development, staging ve production ortamlarının her biri farklı bir sürümü çalıştırabilir; değişiklik canlıya alınmadan önce test ortamında denenir.
+
+### Human-in-the-Loop
+Approval node'u, akışı bir insan kararına kadar durdurur. Yetkili kullanıcılar bekleyen onaylar panelinden onaylar veya reddeder; karara göre akış farklı kollara ayrılır. Süre aşımı politikaları ve tam karar geçmişi tutulur.
+
+### Workflow Simulation
+Workflow gerçekten çalıştırılmadan önce analiz edilir: eksik bağlantılar, hatalı yapılandırmalar ve ulaşılamayan node'lar tespit edilir; olası execution yolları çıkarılır; node şemalarından örnek veri üretilerek tahmini çıktılar gösterilir.
+
+### Resource-Aware Execution
+Workspace bazlı eşzamanlı execution limitleri, öncelikli kuyruklar ve uzun süren işler için ayrı worker havuzları. Tek bir kullanıcının ağır işleri diğerlerini bekletmez.
+
+### Workflow Intelligence
+Execution geçmişinden performans analizi: en yavaş node'lar, en sık hata veren adımlar, süre eğilimleri ve kural tabanlı optimizasyon önerileri. AI entegrasyonu opsiyoneldir; platformun hiçbir temel özelliği AI'ya bağımlı değildir.
+
+---
+
+## Node kütüphanesi
+
+| Kategori | Node'lar |
+|---|---|
+| **Trigger** | Manual Trigger, Webhook Trigger, Schedule Trigger, HTTP Event Trigger |
+| **Logic** | If / Else, Switch, Filter, Merge, Loop, Parallel Execution, Wait, Approval |
+| **Data** | JSON Parser, CSV Parser, Data Mapper, Data Validator, Transform, Code Execution |
+| **Integration** | HTTP Request, REST API, PostgreSQL, MySQL, Redis, SMTP Email, Telegram, Google Sheets |
+
+Her node aynı standart arayüzü uygular:
+
+- **Input / Output / Configuration Schema:** Pydantic modelleri. Bunlardan otomatik olarak JSON Schema üretilir; arayüzdeki yapılandırma formları bu şemadan oluşturulur.
+- **Execution Handler:** Node'un asıl işi.
+- **Validation Handler:** Çalıştırmadan önce yapılandırma kontrolü.
+- **Error Handler:** Hataların sınıflandırılması (geçici / kalıcı).
+- **Timeout, retry ve concurrency politikası.**
+
+Yeni bir node eklemek, çekirdek motora dokunmadan yeni bir sınıf yazıp registry'ye kaydetmekten ibarettir.
+
+---
+
+## Mimari
+
+FlowCore **modüler monolith** olarak başlar: tek bir kod tabanı, net sınırlarla ayrılmış modüller. Ancak API, orchestrator, worker ve scheduler **ayrı süreçler** olarak çalışır ve bağımsız ölçeklenir. Mikroservislerin operasyonel yükü olmadan ölçeklenebilirliğin en kritik kısmı elde edilir.
+
+```mermaid
+flowchart LR
+    UI[React UI] -->|REST / WebSocket| API
+
+    subgraph Backend
+        API[API Gateway<br/>FastAPI]
+        AUTH[Auth & Workspace]
+        WFM[Workflow Management]
+        ORCH[Execution Orchestrator]
+        SCH[Scheduler]
+        EVT[Event Manager]
+        MON[Monitoring]
+        NOTIF[Notification]
+    end
+
+    API --- AUTH
+    API --- WFM
+    API --> ORCH
+    SCH --> ORCH
+    ORCH <-->|görevler / sonuçlar| Q[(Redis Streams)]
+    Q <--> W1[Worker]
+    Q <--> W2[Worker]
+    Q <--> WL[Uzun iş worker havuzu]
+    W1 --> SB[Code Sandbox]
+    ORCH --> DB[(PostgreSQL)]
+    W1 --> DB
+    W2 --> DB
+    EVT -->|pub/sub| API
+    MON --> PROM[Prometheus] --> GRAF[Grafana]
+```
+
+| Bileşen | Sorumluluk |
+|---|---|
+| **API Gateway** | HTTP ve WebSocket girişi, doğrulama, rate limiting, yönlendirme |
+| **Auth & Workspace** | JWT, API key, RBAC, workspace izolasyonu |
+| **Workflow Management** | Workflow CRUD, sürümleme, branch, doğrulama, simülasyon |
+| **Execution Orchestrator** | DAG derleme, zamanlama, durum makinesi, kurtarma |
+| **Scheduler** | Cron tetikleyicileri, gecikmeli işler, onay süre aşımları |
+| **Worker** | Node görevlerini çalıştırma, heartbeat, kapasite bildirimi |
+| **Queue Manager** | Kuyruk soyutlaması, öncelik, gecikmeli kuyruk, DLQ |
+| **Event Manager** | Execution olaylarını yayma (canlı izleme, bildirimler) |
+| **Monitoring** | Metrikler, worker ve kuyruk durumu, performans analizi |
+| **Notification** | E-posta ve diğer kanallardan bildirim |
+
+Ayrıntılı mimari dokümanları `docs/architecture/` altında yer alacaktır.
+
+---
+
+## Teknoloji yığını
+
+| Katman | Teknoloji | Neden |
+|---|---|---|
+| Backend | **Python 3.12 + FastAPI** | Async I/O, Pydantic ile tip güvenli şemalar, otomatik OpenAPI |
+| ORM | **SQLAlchemy 2.0 (async)** | Olgun, tip destekli, karmaşık sorgulara uygun |
+| Migration | **Alembic** | SQLAlchemy ile yerleşik uyum, sürümlü şema değişiklikleri |
+| Veritabanı | **PostgreSQL 16** | İşlemsel tutarlılık, JSONB ile esnek node verisi, `SKIP LOCKED` |
+| Queue | **Redis Streams** | Consumer group, ack, pending list ile çökme kurtarma; ek altyapı gerektirmez |
+| Önbellek / Pub-Sub | **Redis** | Canlı event dağıtımı, rate limiting, dağıtık kilit |
+| Frontend | **React + TypeScript** | Tip güvenliği, geniş ekosistem |
+| Workflow Editor | **React Flow** | Node tabanlı editörler için olgun kütüphane |
+| UI | **Tailwind CSS, TanStack Query** | Hızlı ve tutarlı arayüz, sunucu durumu yönetimi |
+| Real-time | **WebSocket** | Canlı execution izleme |
+| Sandbox | **İzole Docker konteyneri** | Code node'u ana süreçten ayrı, kaynak limitli çalışır |
+| Container | **Docker + Docker Compose** | Tek komutla tüm ortam |
+| Monitoring | **Prometheus + Grafana** | Standart metrik toplama ve görselleştirme |
+| Kalite | **ruff, mypy (strict), pytest, eslint, vitest** | Lint, tip kontrolü, test |
+| CI | **GitHub Actions** | Her PR'da otomatik kontrol |
+| Paket yönetimi | **uv** (backend), **pnpm** (frontend) | Hızlı, tekrarlanabilir kurulum |
+
+---
+
+## Arayüz
+
+Minimalist, teknik ve sade bir SaaS paneli; dark ve light mode.
+
+- **Dashboard:** Toplam ve aktif workflow sayısı, başarılı / başarısız execution, ortalama süre, son aktiviteler.
+- **Workflow Editor:** Sürükle-bırak node editörü, yapılandırma paneli, bağlantı yönetimi, çalıştırma kontrolü, canlı execution animasyonu, girdi / çıktı görüntüleyici.
+- **Execution Explorer:** Execution geçmişi, hata detayları, node bazlı performans, tekrar çalıştırma, Time Travel Debugging.
+- **Worker Monitoring:** Aktif worker'lar, kuyruk uzunlukları, kapasite, CPU / RAM, bekleyen görevler.
+- **Version Control:** Sürüm geçmişi, değişiklik karşılaştırma, branch yönetimi, rollback.
+- **Approvals:** Bekleyen onaylar ve karar geçmişi.
+
+---
+
+## Güvenlik
+
+- JWT access + refresh token, API key yönetimi
+- Rol tabanlı erişim kontrolü (owner, admin, editor, viewer, approver)
+- Workspace izolasyonu: her sorgu workspace kapsamındadır
+- Kimlik bilgileri veritabanında şifreli saklanır (AES-GCM)
+- Rate limiting, audit log, girdi doğrulama
+- Webhook'larda HMAC imza doğrulaması
+- Kullanıcı kodu ana süreçte **asla** çalıştırılmaz; CPU, bellek, süre ve ağ kısıtlı sandbox kullanılır
+
+---
+
+## Tasarım ilkeleri
+
+- **Önce güvenilirlik:** Execution durumu her adımda kalıcıdır; bir worker çökerse görev başka bir worker tarafından devralınır.
+- **Dürüst garantiler:** At-least-once teslimat + idempotency. Olmayan bir garanti varmış gibi sunulmaz.
+- **Bekleyen iş kaynak tüketmez:** Onay veya zaman bekleyen execution'lar worker tutmaz.
+- **Genişletilebilirlik:** Yeni node, yeni kuyruk implementasyonu veya yeni trigger çekirdeği değiştirmeden eklenir.
+- **Gereksiz karmaşıklık yok:** Mikroservis yerine modüler monolith; ihtiyaç doğduğunda ayrıştırılabilir sınırlar.
+- **Çalışmayan özellik tamamlanmış sayılmaz:** Eksikler belgelerde açıkça listelenir.
+
+---
+
+## Yol haritası
+
+| Faz | Kapsam |
+|---|---|
+| 0 | Mimari tasarım |
+| 1 | Foundation: iskelet, veritabanı, auth, workspace, workflow CRUD, node sistemi |
+| 2 | Execution Engine: DAG, orchestrator, paralel çalışma, node kütüphanesi |
+| 3 | Distributed Processing: queue, worker, retry, timeout, idempotency, DLQ |
+| 4 | Visual Builder: React Flow editörü, canlı izleme, dashboard |
+| 5 | Advanced Features: Time Travel, HITL, Version Control, Simulation, Resource-aware |
+| 6 | Production Readiness: güvenlik, monitoring, performans, dokümantasyon |
+
+Günlük plan: [docs/ROADMAP.md](docs/ROADMAP.md)
+
+---
+
+## Katkı kuralları
+
+- Commit mesajları [Conventional Commits](https://www.conventionalcommits.org/) formatında ve atomiktir.
+- Her iş kısa ömürlü bir branch'te geliştirilir, PR ile rebase merge yapılır.
+- CI (lint, tip kontrolü, testler) geçmeden merge edilmez.

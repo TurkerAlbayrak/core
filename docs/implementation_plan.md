@@ -178,7 +178,7 @@ core/
 │   ├── implementation_plan.md
 │   ├── KNOWN_GAPS.md
 │   └── architecture/
-│       ├── 01-system.md … 07-folders.md
+│       ├── 01-system.md … 08-risks.md
 │       └── adr/
 └── .github/
     ├── workflows/ci.yml

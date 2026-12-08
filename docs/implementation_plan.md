@@ -7,7 +7,7 @@ Bu belge FlowCore'un **nasıl** inşa edileceğini tanımlar: teknik kararlar, m
 | Süre | 23 iş günü · 8 Aralık 2026 – 8 Ocak 2027 |
 | Repo | `github.com/TurkerAlbayrak/core` |
 | Geliştirici | Türker Albayrak |
-| Reviewer | `berkaycalti` (GitHub collaborator, PR onayı) |
+| Staj sorumlusu / reviewer | Berkay Çaltı (`berkaycalti`, GitHub collaborator — Write, PR onayı) |
 | Durum | Taslak — Gün 1 sonunda mimari onayıyla kesinleşir |
 
 ---
@@ -62,7 +62,7 @@ Bu belge FlowCore'un **nasıl** inşa edileceğini tanımlar: teknik kararlar, m
 | Rol | Kişi | Sorumluluk |
 |---|---|---|
 | Geliştirici | Türker | Tasarım, geliştirme, test, dokümantasyon, günlük rapor |
-| Reviewer | `berkaycalti` | PR incelemesi ve onayı, mimari geri bildirim, faz sonu değerlendirme |
+| Staj sorumlusu / reviewer | Berkay Çaltı (`berkaycalti`) | PR incelemesi ve onayı, mimari geri bildirim, faz sonu değerlendirme |
 
 ### GitHub kurulumu (Gün 1–2)
 
@@ -625,7 +625,7 @@ feat(frontend): add dashboard stats and recent activity
 
 Gün 1 mimari onayında netleşecekler:
 
-1. Reviewer'ın kod katkısı da olacak mı, yoksa yalnızca review mı? (Katkı olacaksa modül sahipliği §2'de bölünür.)
+1. ~~Reviewer kod katkısı yapacak mı?~~ Hayır: Berkay Çaltı şirketteki staj sorumlusu; rolü PR incelemesi ve onayı.
 2. Faz 5'te zaman daralırsa hangi özellik önce kesilir? (Öneri: Simulation → Resource-aware.)
 3. Demo/sunum formatı: canlı demo mu, kayıt mı?
 4. Staj defteri dijital mi teslim edilecek, el yazısı mı? (Şablon buna göre uyarlanır.)

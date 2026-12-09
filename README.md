@@ -22,6 +22,7 @@ FlowCore, iş süreçlerini görsel bir editörde node'lar ve bağlantılarla ta
 - [Arayüz](#arayüz)
 - [Güvenlik](#güvenlik)
 - [Tasarım ilkeleri](#tasarım-ilkeleri)
+- [Hızlı başlangıç](#hızlı-başlangıç)
 - [Yol haritası](#yol-haritası)
 - [Katkı kuralları](#katkı-kuralları)
 
@@ -269,6 +270,21 @@ Minimalist, teknik ve sade bir SaaS paneli; dark ve light mode.
 
 ---
 
+## Hızlı başlangıç
+
+Gereksinimler: Docker Desktop, [uv](https://docs.astral.sh/uv/).
+
+```powershell
+Copy-Item .env.example .env
+docker compose up -d --build --wait
+Invoke-RestMethod http://localhost:8000/health   # {"status":"ok", ...}
+Invoke-RestMethod http://localhost:8000/ready    # PostgreSQL + Redis kontrolü
+```
+
+API dokümantasyonu: http://localhost:8000/docs · Geliştirme ortamı ve kontroller: [CONTRIBUTING.md](CONTRIBUTING.md)
+
+---
+
 ## Yol haritası
 
 | Faz | Kapsam |
@@ -290,3 +306,4 @@ Günlük plan: [docs/ROADMAP.md](docs/ROADMAP.md)
 - Commit mesajları [Conventional Commits](https://www.conventionalcommits.org/) formatında ve atomiktir.
 - Her iş kısa ömürlü bir branch'te geliştirilir, PR ile rebase merge yapılır.
 - CI (lint, tip kontrolü, testler) geçmeden merge edilmez.
+- Ayrıntılar: [CONTRIBUTING.md](CONTRIBUTING.md)

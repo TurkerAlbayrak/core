@@ -8,7 +8,7 @@ from fastapi import FastAPI
 
 from flowcore import __version__
 from flowcore.config import Settings, get_settings
-from flowcore.core.db import create_engine, ping_database
+from flowcore.core.db import create_engine, create_sessionmaker, ping_database
 from flowcore.core.logging import configure_logging, get_logger
 from flowcore.core.redis import create_redis, ping_redis
 from flowcore.modules.monitoring.router import router as monitoring_router
@@ -24,6 +24,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     redis = create_redis(settings.redis_url, timeout_seconds=timeout)
 
     app.state.engine = engine
+    app.state.sessionmaker = create_sessionmaker(engine)
     app.state.redis = redis
     app.state.readiness_checks = {
         "database": partial(ping_database, engine),

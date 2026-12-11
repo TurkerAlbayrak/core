@@ -1,0 +1,6 @@
+# Normalize to LF in the repository and working tree (Windows development).
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary

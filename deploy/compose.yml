@@ -1,0 +1,56 @@
+x-backend-env: &backend-env
+  FLOWCORE_ENVIRONMENT: ${FLOWCORE_ENVIRONMENT:-local}
+  FLOWCORE_LOG_LEVEL: ${FLOWCORE_LOG_LEVEL:-INFO}
+  FLOWCORE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-flowcore}:${POSTGRES_PASSWORD:-flowcore}@postgres:5432/${POSTGRES_DB:-flowcore}
+  FLOWCORE_REDIS_URL: redis://redis:6379/0
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-flowcore}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flowcore}
+      POSTGRES_DB: ${POSTGRES_DB:-flowcore}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ../backend
+    environment: *backend-env
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  postgres-data:
+  redis-data:

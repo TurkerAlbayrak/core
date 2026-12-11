@@ -1,0 +1,5 @@
+name: flowcore
+
+# Entry point for `docker compose up`. Service definitions live in deploy/.
+include:
+  - deploy/compose.yml

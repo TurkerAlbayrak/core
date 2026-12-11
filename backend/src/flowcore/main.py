@@ -1,0 +1,52 @@
+"""ASGI application factory."""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from functools import partial
+
+from fastapi import FastAPI
+
+from flowcore import __version__
+from flowcore.config import Settings, get_settings
+from flowcore.core.db import create_engine, ping_database
+from flowcore.core.logging import configure_logging, get_logger
+from flowcore.core.redis import create_redis, ping_redis
+from flowcore.modules.monitoring.router import router as monitoring_router
+
+logger = get_logger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings: Settings = app.state.settings
+    timeout = settings.dependency_timeout_seconds
+    engine = create_engine(settings.database_url, timeout_seconds=timeout)
+    redis = create_redis(settings.redis_url, timeout_seconds=timeout)
+
+    app.state.engine = engine
+    app.state.redis = redis
+    app.state.readiness_checks = {
+        "database": partial(ping_database, engine),
+        "redis": partial(ping_redis, redis),
+    }
+    logger.info("startup", version=__version__, environment=settings.environment)
+    try:
+        yield
+    finally:
+        await redis.aclose()
+        await engine.dispose()
+        logger.info("shutdown")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build the FastAPI application."""
+    settings = settings or get_settings()
+    configure_logging(settings.log_level, json=settings.use_json_logs)
+
+    app = FastAPI(title="FlowCore", version=__version__, lifespan=lifespan)
+    app.state.settings = settings
+    app.include_router(monitoring_router)
+    return app
+
+
+app = create_app()

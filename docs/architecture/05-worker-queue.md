@@ -1,0 +1,122 @@
+# 05 — Worker & Queue Mimarisi
+
+## Kuyruk soyutlaması
+
+Engine Redis'i doğrudan tanımaz; `modules/queue/base.py` arayüzünü kullanır. Redis Streams ilk ve tek implementasyondur; arayüz ileride RabbitMQ/SQS eklenebilmesi için vardır ([ADR-0002](adr/0002-redis-streams-queue.md)).
+
+```python
+class TaskQueue(Protocol):
+    async def publish(self, stream: str, msg: Message) -> str: ...
+    async def consume(self, stream: str, group: str, consumer: str,
+                      count: int, block_ms: int) -> list[Delivery]: ...
+    async def ack(self, stream: str, group: str, delivery_id: str) -> None: ...
+    async def claim_stale(self, stream: str, group: str, consumer: str,
+                          min_idle_ms: int, count: int) -> list[Delivery]: ...
+    async def schedule(self, msg: Message, run_at: datetime) -> None: ...   # gecikmeli
+    async def dead_letter(self, delivery: Delivery, reason: str) -> None: ...
+```
+
+## Redis yapıları
+
+| Anahtar | Tip | Consumer group | Açıklama |
+|---|---|---|---|
+| `fc:tasks:high` | Stream | `workers` | Yüksek öncelikli node görevleri |
+| `fc:tasks:default` | Stream | `workers` | Normal görevler |
+| `fc:tasks:long` | Stream | `workers-long` | `long_running` node'lar (ayrı havuz) |
+| `fc:results` | Stream | `orchestrators` | Worker sonuçları |
+| `fc:control` | Stream | `orchestrators` | execution.start, approval.decided, cancel |
+| `fc:delayed` | Sorted set | — | score = epoch ms; retry, wait, timeout |
+| `fc:dlq` | Stream | — | Tükenen görevler (sebep + son hata) |
+| `fc:worker:{id}` | Hash, TTL 15 sn | — | Heartbeat: host, pid, pools, capacity, in_flight, cpu, mem |
+| `fc:workers` | Set | — | Kayıtlı worker id'leri |
+| `fc:cancel:{execution_id}` | String, TTL | — | İptal sinyali |
+| `fc:lock:scheduler` | String (SET NX PX) | — | Scheduler lider kilidi |
+| `fc:events:{workspace_id}` | Pub/Sub | — | UI olayları |
+
+Stream'ler `MAXLEN ~ 100000` ile sınırlanır (ack'lenmiş eski girdiler kırpılır; doğruluk kaynağı DB'dir).
+
+## Worker yaşam döngüsü
+
+```mermaid
+flowchart TD
+    A[Başlat] --> B[Kayıt: SADD fc:workers<br/>HSET fc:worker:id + EXPIRE]
+    B --> C{Kapanış sinyali?}
+    C -- hayır --> D{Boş kapasite var mı?}
+    D -- hayır --> C
+    D -- evet --> E[XREADGROUP<br/>high, sonra default<br/>BLOCK 2s]
+    E -- mesaj yok --> F[XAUTOCLAIM<br/>sahipsiz görevler]
+    F --> C
+    E -- mesaj --> G[node_run yükle]
+    F -- mesaj --> G
+    G --> H{attempt eşleşiyor ve<br/>durum queued/running?}
+    H -- hayır, bayat --> I[XACK, atla]
+    I --> C
+    H -- evet --> J[node_run running<br/>worker_id = self]
+    J --> K[Input hazırla<br/>expression çöz]
+    K --> L[execute + timeout]
+    L --> M[output / error yaz]
+    M --> N[XADD fc:results]
+    N --> O[XACK]
+    O --> C
+    C -- evet --> P[Yeni görev alma<br/>eldekileri bitir max 30s]
+    P --> Q[SREM, DEL heartbeat, çık]
+```
+
+- **Eşzamanlılık:** worker tek süreçte `asyncio` ile `concurrency` (varsayılan 10) görev çalıştırır. CPU-yoğun node'lar `long` havuzuna yönlendirilir ve process pool kullanır.
+- **Heartbeat:** 5 sn'de bir `HSET` + `EXPIRE 15`. Heartbeat'i olmayan worker `GET /workers`'da `offline` görünür.
+- **Lease:** bir görev `min_idle = node_timeout + 2 × heartbeat` süresince ack'lenmezse başka worker `XAUTOCLAIM` ile alır.
+- **Bayat görev kontrolü:** worker görevi almadan önce `node_runs` satırının `attempt`'i ve durumu mesajla eşleşiyor mu bakar; eşleşmiyorsa (iptal, daha yeni attempt, zaten tamamlanmış) ack'leyip atlar.
+
+## Teslim garantisi ve idempotency
+
+FlowCore **at-least-once** teslim eder ([ADR-0003](adr/0003-at-least-once-delivery.md)). Aynı görevin iki kez çalıştırılabileceği durumlar:
+
+| Durum | Önlem |
+|---|---|
+| Worker execute bitirdi, ack'ten önce öldü | Sonuç yazımı `UPDATE … WHERE status = 'running' AND attempt = :a`; ikinci çalıştırma yazmaya çalışınca 0 satır → sonucu yok sayar |
+| Result mesajı iki kez işlendi | Orchestrator `node_runs.handled_at` dolu ise yok sayar |
+| Trigger iki kez geldi (webhook tekrarı) | `executions (workspace_id, idempotency_key)` unique |
+| Yan etkili node (HTTP POST, e-posta) iki kez çalıştı | Node'a `ctx.idempotency_key = f"{execution_id}:{node_id}:{attempt}"` verilir; destekleyen sistemlere header olarak iletilir. Garanti edilemeyen durumlar belgelenir |
+
+## Retry, gecikmeli kuyruk ve DLQ
+
+```mermaid
+flowchart LR
+    F[node failed] --> C{error.kind}
+    C -- transient --> R{Deneme hakkı kaldı mı?}
+    C -- permanent / user --> X[execution failed]
+    R -- evet --> Z[ZADD fc:delayed<br/>now + backoff]
+    R -- hayır --> D[XADD fc:dlq]
+    D --> X
+    Z --> S[scheduler: zamanı gelenleri<br/>Lua ile ZREM + XADD]
+    S --> T[fc:tasks:*]
+```
+
+- Gecikmeli kuyruğu taşıyan Lua betiği `ZRANGEBYSCORE` + `ZREM` + `XADD`'i atomik yapar; iki scheduler aynı işi iki kez taşıyamaz.
+- **DLQ kaydı:** orijinal mesaj, tüm attempt'lerin hata özeti, son worker, zaman. `GET /dlq` listeler; `POST /dlq/{id}/requeue` yeni attempt oluşturup kuyruğa alır.
+- **Zehirli mesaj:** ayrıştırılamayan mesaj doğrudan DLQ'ya gider, worker'ı çökertmez.
+
+## Öncelik ve adil dağıtım
+
+- Worker her döngüde önce `high`'tan okur; boşsa `default`'a geçer. Açlığı önlemek için her 10 okumadan 1'i `default`'tan başlar.
+- Workspace kotası (Faz 5): orchestrator, workspace'in `running` execution sayısı `concurrency_limit`'e ulaştıysa yeni execution'ı `pending`'de tutar; biri bittiğinde sıradakini başlatır.
+
+## Scheduler
+
+- Lider seçimi: `SET fc:lock:scheduler <id> NX PX 10000`, her 3 sn yenilenir (yalnızca sahibi yenileyebilir — Lua). Lider ölürse ≤ 10 sn içinde yedek devralır.
+- Görevler (yalnızca lider):
+  - `fc:delayed` taşıma (her 500 ms)
+  - Cron: `schedules.next_run_at <= now()` → execution oluştur (idempotency_key = `schedule_id:planlanan_zaman`) → `next_run_at` güncelle
+  - Onay süre aşımı: `approvals.status = pending AND expires_at <= now()`
+  - Outbox emniyet taraması: 30 sn'den eski yayınlanmamış satırlar
+
+## Ölçekleme
+
+| Bileşen | Nasıl | Sınır |
+|---|---|---|
+| worker | `docker compose up --scale worker=N` | Redis throughput, DB bağlantı havuzu |
+| worker-long | Ayrı servis, ayrı ölçek | — |
+| orchestrator | N kopya, consumer group paylaşımı | Execution satır kilidi çakışması (aynı execution) |
+| scheduler | 2 kopya (aktif/yedek) | Tek aktif |
+
+Otomatik ölçekleme kapsam dışıdır; `GET /queues` kuyruk uzunluğu ve bekleme süresi metriği sağlar, ölçekleme kararı için temel oluşturur.

@@ -7,7 +7,7 @@ Bu belge FlowCore'un **nasıl** inşa edileceğini tanımlar: teknik kararlar, m
 | Süre | 23 iş günü · 8 Aralık 2026 – 8 Ocak 2027 |
 | Repo | `github.com/TurkerAlbayrak/core` |
 | Geliştirici | Türker Albayrak |
-| Reviewer | `berkaycalti` (GitHub collaborator, PR onayı) |
+| Staj sorumlusu / reviewer | Berkay Çaltı (`berkaycalti`, GitHub collaborator — Write, PR onayı) |
 | Durum | Taslak — Gün 1 sonunda mimari onayıyla kesinleşir |
 
 ---
@@ -62,7 +62,7 @@ Bu belge FlowCore'un **nasıl** inşa edileceğini tanımlar: teknik kararlar, m
 | Rol | Kişi | Sorumluluk |
 |---|---|---|
 | Geliştirici | Türker | Tasarım, geliştirme, test, dokümantasyon, günlük rapor |
-| Reviewer | `berkaycalti` | PR incelemesi ve onayı, mimari geri bildirim, faz sonu değerlendirme |
+| Staj sorumlusu / reviewer | Berkay Çaltı (`berkaycalti`) | PR incelemesi ve onayı, mimari geri bildirim, faz sonu değerlendirme |
 
 ### GitHub kurulumu (Gün 1–2)
 
@@ -178,7 +178,7 @@ core/
 │   ├── implementation_plan.md
 │   ├── KNOWN_GAPS.md
 │   └── architecture/
-│       ├── 01-system.md … 07-folders.md
+│       ├── 01-system.md … 08-risks.md
 │       └── adr/
 └── .github/
     ├── workflows/ci.yml
@@ -356,7 +356,7 @@ Gün 7'de orchestrator node'ları **in-process** (`asyncio.TaskGroup`) çalışt
 
 ## 10. API tasarımı
 
-**Kurallar:** `/api/v1` öneki · response zarfı `{ "data": ..., "meta": ... }` · hata `{ "error": { "code", "message", "details", "request_id" } }` · cursor pagination (`?cursor=&limit=`) · workspace kapsamı `X-Workspace-Id` header'ı.
+**Kurallar:** `/api/v1` öneki · response zarfı `{ "data": ..., "meta": ... }` · hata `{ "error": { "code", "message", "details", "request_id" } }` · cursor pagination (`?cursor=&limit=`) · workspace kapsamı path ile: workspace'e ait uçlar `/workspaces/{ws}/…` altındadır (tablo kısalık için öneki yazmaz).
 
 | Grup | Endpoint'ler | Gün |
 |---|---|---|
@@ -369,7 +369,7 @@ Gün 7'de orchestrator node'ları **in-process** (`asyncio.TaskGroup`) çalışt
 | Execution | `POST /workflows/{id}/execute`, `GET /executions`, `GET /executions/{id}`, `GET /executions/{id}/nodes`, `POST /executions/{id}/cancel`, `POST /executions/{id}/retry` | 7, 10 |
 | Queue/Worker | `GET /queues`, `GET /workers`, `GET /dlq`, `POST /dlq/{id}/requeue` | 10, 11 |
 | Trigger | `POST /hooks/{token}`, `GET/POST /workflows/{id}/schedules` | 11 |
-| Realtime | `WS /ws?workspace_id=` | 15 |
+| Realtime | `WS /workspaces/{ws}/ws` | 15 |
 | Time Travel | `POST /executions/{id}/replay`, `GET /executions/{a}/diff/{b}` | 16 |
 | Approval | `GET /approvals`, `POST /approvals/{id}/approve`, `/reject` | 17 |
 | Version | `GET /workflows/{id}/branches`, `GET /workflows/{id}/versions/{a}/diff/{b}`, `POST /workflows/{id}/rollback`, `PUT /workflows/{id}/environments/{env}` | 18 |
@@ -625,7 +625,7 @@ feat(frontend): add dashboard stats and recent activity
 
 Gün 1 mimari onayında netleşecekler:
 
-1. Reviewer'ın kod katkısı da olacak mı, yoksa yalnızca review mı? (Katkı olacaksa modül sahipliği §2'de bölünür.)
+1. ~~Reviewer kod katkısı yapacak mı?~~ Hayır: Berkay Çaltı şirketteki staj sorumlusu; rolü PR incelemesi ve onayı.
 2. Faz 5'te zaman daralırsa hangi özellik önce kesilir? (Öneri: Simulation → Resource-aware.)
 3. Demo/sunum formatı: canlı demo mu, kayıt mı?
 4. Staj defteri dijital mi teslim edilecek, el yazısı mı? (Şablon buna göre uyarlanır.)

@@ -206,7 +206,7 @@ flowchart LR
 | **Monitoring** | Metrikler, worker ve kuyruk durumu, performans analizi |
 | **Notification** | E-posta ve diğer kanallardan bildirim |
 
-Ayrıntılı mimari dokümanları `docs/architecture/` altında yer alacaktır.
+Ayrıntılı mimari dokümanları: [docs/architecture](docs/architecture/README.md)
 
 ---
 

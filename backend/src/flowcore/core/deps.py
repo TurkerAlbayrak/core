@@ -6,7 +6,14 @@ from typing import Annotated
 from fastapi import Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from flowcore.config import Settings
 from flowcore.core.pagination import DEFAULT_LIMIT, MAX_LIMIT, CursorParams
+
+
+def get_app_settings(request: Request) -> Settings:
+    """The settings the application was created with (overridable in tests)."""
+    settings: Settings = request.app.state.settings
+    return settings
 
 
 async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
@@ -24,5 +31,6 @@ def cursor_params(
     return CursorParams(limit=limit, cursor=cursor)
 
 
+SettingsDep = Annotated[Settings, Depends(get_app_settings)]
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 CursorDep = Annotated[CursorParams, Depends(cursor_params)]

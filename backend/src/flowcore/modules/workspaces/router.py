@@ -9,7 +9,7 @@ from flowcore.core.deps import CursorDep, SessionDep
 from flowcore.core.responses import Envelope, Meta
 from flowcore.modules.auth.deps import CurrentUser
 from flowcore.modules.workspaces import service
-from flowcore.modules.workspaces.deps import require, require_in_path
+from flowcore.modules.workspaces.deps import require
 from flowcore.modules.workspaces.models import WorkspaceRole
 from flowcore.modules.workspaces.permissions import Permission
 from flowcore.modules.workspaces.schemas import (
@@ -30,12 +30,12 @@ from flowcore.modules.workspaces.service import Access, Member
 router = APIRouter(prefix="/api/v1")
 
 # Managing people, keys and the workspace itself always needs a person, never a key.
-CanRead = Annotated[Access, Depends(require_in_path(Permission.WORKSPACE_READ))]
+CanRead = Annotated[Access, Depends(require(Permission.WORKSPACE_READ))]
 CanManageWorkspace = Annotated[
-    Access, Depends(require_in_path(Permission.WORKSPACE_MANAGE, allow_api_key=False))
+    Access, Depends(require(Permission.WORKSPACE_MANAGE, allow_api_key=False))
 ]
 CanManageMembers = Annotated[
-    Access, Depends(require_in_path(Permission.MEMBERS_MANAGE, allow_api_key=False))
+    Access, Depends(require(Permission.MEMBERS_MANAGE, allow_api_key=False))
 ]
 CanManageApiKeys = Annotated[
     Access, Depends(require(Permission.API_KEYS_MANAGE, allow_api_key=False))
@@ -170,7 +170,7 @@ async def remove_member(user_id: uuid.UUID, access: CanManageMembers, session: S
 # --- API keys --------------------------------------------------------------------------
 
 
-@router.get("/api-keys", tags=["api-keys"])
+@router.get("/workspaces/{workspace_id}/api-keys", tags=["api-keys"])
 async def list_api_keys(
     access: CanManageApiKeys, session: SessionDep, page: CursorDep
 ) -> Envelope[list[ApiKeyOut]]:
@@ -181,17 +181,23 @@ async def list_api_keys(
     )
 
 
-@router.post("/api-keys", status_code=status.HTTP_201_CREATED, tags=["api-keys"])
+@router.post(
+    "/workspaces/{workspace_id}/api-keys", status_code=status.HTTP_201_CREATED, tags=["api-keys"]
+)
 async def create_api_key(
     body: ApiKeyCreate, access: CanManageApiKeys, session: SessionDep
 ) -> Envelope[ApiKeyCreated]:
-    """Create a key for the workspace in ``X-Workspace-Id``. The key is returned only once."""
+    """Create a key for the workspace. The key is returned only once."""
     key, raw_key = await service.create_api_key(
         session, access, name=body.name, role=WorkspaceRole(body.role), expires_at=body.expires_at
     )
     return Envelope(data=ApiKeyCreated(**ApiKeyOut.model_validate(key).model_dump(), key=raw_key))
 
 
-@router.delete("/api-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["api-keys"])
+@router.delete(
+    "/workspaces/{workspace_id}/api-keys/{key_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    tags=["api-keys"],
+)
 async def revoke_api_key(key_id: uuid.UUID, access: CanManageApiKeys, session: SessionDep) -> None:
     await service.revoke_api_key(session, access, key_id=key_id)

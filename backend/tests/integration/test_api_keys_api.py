@@ -28,8 +28,13 @@ async def workspace(session: AsyncSession, owner: User) -> Workspace:
 
 
 @pytest.fixture
-def owner_headers(owner: User, workspace: Workspace, auth_headers: AuthHeaders) -> dict[str, str]:
-    return auth_headers(owner) | {"X-Workspace-Id": str(workspace.id)}
+def owner_headers(owner: User, auth_headers: AuthHeaders) -> dict[str, str]:
+    return auth_headers(owner)
+
+
+@pytest.fixture
+def keys_url(workspace: Workspace) -> str:
+    return f"/api/v1/workspaces/{workspace.id}/api-keys"
 
 
 async def test_create_returns_the_key_once_and_stores_only_its_hash(
@@ -37,9 +42,10 @@ async def test_create_returns_the_key_once_and_stores_only_its_hash(
     session: AsyncSession,
     owner: User,
     owner_headers: dict[str, str],
+    keys_url: str,
 ) -> None:
     response = await api_client.post(
-        "/api/v1/api-keys", json={"name": "CI", "role": "viewer"}, headers=owner_headers
+        keys_url, json={"name": "CI", "role": "viewer"}, headers=owner_headers
     )
 
     assert response.status_code == 201
@@ -54,14 +60,14 @@ async def test_create_returns_the_key_once_and_stores_only_its_hash(
     assert stored.key_hash == hash_secret(raw_key)
     assert raw_key not in stored.key_hash
 
-    listed = await api_client.get("/api/v1/api-keys", headers=owner_headers)
+    listed = await api_client.get(keys_url, headers=owner_headers)
     assert "key" not in listed.json()["data"][0]
 
 
 async def test_created_key_authenticates(
-    api_client: AsyncClient, workspace: Workspace, owner_headers: dict[str, str]
+    api_client: AsyncClient, workspace: Workspace, owner_headers: dict[str, str], keys_url: str
 ) -> None:
-    created = await api_client.post("/api/v1/api-keys", json={"name": "CI"}, headers=owner_headers)
+    created = await api_client.post(keys_url, json={"name": "CI"}, headers=owner_headers)
     raw_key = created.json()["data"]["key"]
 
     response = await api_client.get(
@@ -82,9 +88,9 @@ async def test_created_key_authenticates(
     ],
 )
 async def test_create_validates_input(
-    api_client: AsyncClient, owner_headers: dict[str, str], body: dict[str, str]
+    api_client: AsyncClient, owner_headers: dict[str, str], keys_url: str, body: dict[str, str]
 ) -> None:
-    response = await api_client.post("/api/v1/api-keys", json=body, headers=owner_headers)
+    response = await api_client.post(keys_url, json=body, headers=owner_headers)
 
     assert response.status_code == 422
 
@@ -94,11 +100,12 @@ async def test_revoked_key_stops_working(
     session: AsyncSession,
     workspace: Workspace,
     owner_headers: dict[str, str],
+    keys_url: str,
 ) -> None:
     key, raw_key = await make_api_key(session, workspace)
 
-    revoke = await api_client.delete(f"/api/v1/api-keys/{key.id}", headers=owner_headers)
-    again = await api_client.delete(f"/api/v1/api-keys/{key.id}", headers=owner_headers)
+    revoke = await api_client.delete(f"{keys_url}/{key.id}", headers=owner_headers)
+    again = await api_client.delete(f"{keys_url}/{key.id}", headers=owner_headers)
     use = await api_client.get(f"/api/v1/workspaces/{workspace.id}", headers={"X-API-Key": raw_key})
 
     assert revoke.status_code == again.status_code == 204
@@ -171,8 +178,8 @@ async def test_key_role_is_enforced(
 @pytest.mark.parametrize(
     ("method", "path", "body"),
     [
-        pytest.param("POST", "/api/v1/api-keys", {"name": "child"}, id="mint-keys"),
-        pytest.param("GET", "/api/v1/api-keys", None, id="list-keys"),
+        pytest.param("POST", "/api/v1/workspaces/{ws}/api-keys", {"name": "child"}, id="mint-keys"),
+        pytest.param("GET", "/api/v1/workspaces/{ws}/api-keys", None, id="list-keys"),
         pytest.param(
             "POST",
             "/api/v1/workspaces/{ws}/members",
@@ -195,7 +202,7 @@ async def test_admin_key_cannot_manage_people_or_keys(
         method,
         path.format(ws=workspace.id),
         json=body,
-        headers={"X-API-Key": raw_key, "X-Workspace-Id": str(workspace.id)},
+        headers={"X-API-Key": raw_key},
     )
 
     assert response.status_code == 403

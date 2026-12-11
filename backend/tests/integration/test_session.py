@@ -29,6 +29,8 @@ def test_each_request_gets_a_working_session(database_url: str) -> None:
     assert response.status_code == 200
     assert response.json() == [
         "alembic_version",
+        "api_keys",
+        "refresh_tokens",
         "users",
         "workflow_versions",
         "workflows",

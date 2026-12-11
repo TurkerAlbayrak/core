@@ -78,3 +78,9 @@ name = "core does not depend on modules"
 type = "forbidden"
 source_modules = ["flowcore.core"]
 forbidden_modules = ["flowcore.modules"]
+
+[[tool.importlinter.contracts]]
+# Workspaces build on identity (users, tokens); identity never depends on tenancy.
+name = "auth does not depend on workspaces"
+type = "layers"
+layers = ["flowcore.modules.workspaces", "flowcore.modules.auth"]

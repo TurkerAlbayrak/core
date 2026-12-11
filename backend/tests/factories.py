@@ -2,12 +2,15 @@
 
 import hashlib
 import json
+import secrets
 from itertools import count
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from flowcore.core.security import generate_secret, hash_secret
 from flowcore.models import (
+    ApiKey,
     User,
     Workflow,
     WorkflowVersion,
@@ -71,3 +74,35 @@ async def make_workflow(
     workflow.active_version_id = version.id
     await session.flush()
     return workflow, version
+
+
+async def make_member(
+    session: AsyncSession, workspace: Workspace, role: WorkspaceRole, user: User | None = None
+) -> User:
+    """Add ``user`` (a new one by default) to ``workspace`` with ``role``."""
+    user = user or await make_user(session)
+    session.add(WorkspaceMember(workspace_id=workspace.id, user_id=user.id, role=role))
+    await session.flush()
+    return user
+
+
+async def make_api_key(
+    session: AsyncSession,
+    workspace: Workspace,
+    role: WorkspaceRole = WorkspaceRole.EDITOR,
+    **overrides: Any,
+) -> tuple[ApiKey, str]:
+    """A stored key and its plaintext ``fc_<prefix>_<secret>`` form."""
+    prefix = secrets.token_hex(4)
+    raw_key = f"fc_{prefix}_{generate_secret()}"
+    values: dict[str, Any] = {
+        "workspace_id": workspace.id,
+        "name": "test key",
+        "prefix": prefix,
+        "key_hash": hash_secret(raw_key),
+        "role": role,
+    }
+    key = ApiKey(**(values | overrides))
+    session.add(key)
+    await session.flush()
+    return key, raw_key

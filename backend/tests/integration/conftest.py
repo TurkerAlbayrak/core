@@ -7,7 +7,7 @@ so tests never see each other's data and need no cleanup.
 """
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import pytest
@@ -20,7 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 
 from flowcore.config import Environment, Settings
 from flowcore.core.deps import get_session
+from flowcore.core.security import create_access_token
 from flowcore.main import create_app
+from flowcore.models import User
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -94,6 +96,22 @@ def db_app(session: AsyncSession) -> FastAPI:
 
     app.dependency_overrides[get_session] = override_session
     return app
+
+
+@pytest.fixture
+def auth_headers(db_app: FastAPI) -> Callable[[User], dict[str, str]]:
+    """Build an ``Authorization`` header for a user without going through login."""
+    settings: Settings = db_app.state.settings
+
+    def build(user: User) -> dict[str, str]:
+        token, _ = create_access_token(
+            user.id,
+            secret=settings.jwt_secret.get_secret_value(),
+            ttl_seconds=settings.access_token_ttl_seconds,
+        )
+        return {"Authorization": f"Bearer {token}"}
+
+    return build
 
 
 @pytest.fixture

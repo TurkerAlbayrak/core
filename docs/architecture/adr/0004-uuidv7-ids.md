@@ -1,6 +1,6 @@
 # ADR-0004: UUIDv7 birincil anahtarlar
 
-- **Durum:** Önerildi
+- **Durum:** Kabul edildi
 - **Tarih:** 2026-12-08
 
 ## Bağlam

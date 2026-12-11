@@ -15,4 +15,4 @@ FlowCore'un Faz 0 (Gün 1) tasarım çıktısı. Diyagramlar Mermaid ile yazılm
 
 İlgili: [ROADMAP](../ROADMAP.md) · [Implementation plan](../implementation_plan.md)
 
-**Durum:** İnceleme bekliyor. Onaydan sonra ADR durumları "Kabul edildi" olarak güncellenir ve Faz 1'e geçilir.
+**Durum:** Onaylandı (PR #1). Tüm ADR'ler "Kabul edildi".

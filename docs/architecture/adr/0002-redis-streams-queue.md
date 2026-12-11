@@ -1,6 +1,6 @@
 # ADR-0002: Kuyruk olarak Redis Streams
 
-- **Durum:** Önerildi
+- **Durum:** Kabul edildi
 - **Tarih:** 2026-12-08
 
 ## Bağlam

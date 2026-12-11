@@ -1,6 +1,6 @@
 # ADR-0001: Modüler monolith, ayrı süreçler
 
-- **Durum:** Önerildi
+- **Durum:** Kabul edildi
 - **Tarih:** 2026-12-08
 
 ## Bağlam

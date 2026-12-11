@@ -1,6 +1,6 @@
 # ADR-0006: Execution satır kilidiyle orchestrator eşzamanlılığı
 
-- **Durum:** Önerildi
+- **Durum:** Kabul edildi
 - **Tarih:** 2026-12-08
 
 ## Bağlam

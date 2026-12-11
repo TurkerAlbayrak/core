@@ -1,6 +1,6 @@
 # ADR-0007: Kuyruğa yazımda transactional outbox
 
-- **Durum:** Önerildi
+- **Durum:** Kabul edildi
 - **Tarih:** 2026-12-08
 
 ## Bağlam

@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from flowcore.config import Settings
-from flowcore.core.errors import ConflictError, ErrorDetail, NotFoundError
+from flowcore.core.errors import ConflictError, ErrorDetail, NotFoundError, UnauthorizedError
 from flowcore.main import create_app
 
 
@@ -29,6 +29,10 @@ def build_app(settings: Settings) -> FastAPI:
             code="version.conflict",
             details=[ErrorDetail(message="expected 3", loc=["body", "version"])],
         )
+
+    @app.get("/test/unauthorized")
+    async def unauthorized() -> None:
+        raise UnauthorizedError(code="auth.token_expired")
 
     @app.post("/test/items")
     async def create_item(item: Item) -> Item:
@@ -118,3 +122,11 @@ def test_unexpected_error_hides_details_but_keeps_request_id(
     assert "unhandled_error" in logged
     assert "trace-123" in logged
     assert "secret internal detail" in logged
+
+
+def test_unauthorized_names_the_auth_scheme(error_client: TestClient) -> None:
+    response = error_client.get("/test/unauthorized")
+
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"] == "Bearer"
+    assert response.json()["error"]["code"] == "auth.token_expired"

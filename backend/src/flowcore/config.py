@@ -2,10 +2,13 @@
 
 from enum import StrEnum
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEV_JWT_SECRET = "dev-only-insecure-jwt-secret-change-me"  # noqa: S105
+_MIN_JWT_SECRET_LENGTH = 32
 
 
 class Environment(StrEnum):
@@ -37,6 +40,22 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://flowcore:flowcore@127.0.0.1:5432/flowcore"
     redis_url: str = "redis://127.0.0.1:6379/0"
     dependency_timeout_seconds: float = Field(default=2.0, gt=0)
+
+    # ADR-0009: short-lived JWT access tokens, rotating opaque refresh tokens.
+    jwt_secret: SecretStr = SecretStr(_DEV_JWT_SECRET)
+    access_token_ttl_seconds: int = Field(default=15 * 60, gt=0)
+    refresh_token_ttl_seconds: int = Field(default=14 * 24 * 60 * 60, gt=0)
+
+    @model_validator(mode="after")
+    def _require_real_secret_in_production(self) -> Self:
+        if self.environment is Environment.PRODUCTION:
+            secret = self.jwt_secret.get_secret_value()
+            if secret == _DEV_JWT_SECRET or len(secret) < _MIN_JWT_SECRET_LENGTH:
+                raise ValueError(
+                    f"FLOWCORE_JWT_SECRET must be set to at least "
+                    f"{_MIN_JWT_SECRET_LENGTH} characters in production"
+                )
+        return self
 
     @property
     def use_json_logs(self) -> bool:

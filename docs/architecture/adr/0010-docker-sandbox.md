@@ -1,6 +1,6 @@
 # ADR-0010: Code node için Docker sandbox
 
-- **Durum:** Önerildi
+- **Durum:** Kabul edildi
 - **Tarih:** 2026-12-08
 
 ## Bağlam

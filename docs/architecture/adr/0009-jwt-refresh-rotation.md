@@ -1,6 +1,6 @@
 # ADR-0009: JWT access + dönen refresh token
 
-- **Durum:** Önerildi
+- **Durum:** Kabul edildi
 - **Tarih:** 2026-12-08
 
 ## Bağlam
@@ -9,7 +9,8 @@ API hem tarayıcıdan hem otomasyondan kullanılacak. Oturumlar iptal edilebilme
 ## Karar
 - Access token: JWT (HS256 → ileride RS256), 15 dk, `sub`, `jti` içerir; workspace rolü tokene gömülmez, istek başına önbellekli sorgulanır (rol değişikliği anında etkili)
 - Refresh token: opak rastgele değer, DB'de SHA-256 hash, 14 gün, her kullanımda yenisi verilir (rotation). Kullanılmış refresh tekrar gelirse **aile** (`family_id`) tamamen iptal edilir
-- Tarayıcıda refresh token `httpOnly`, `Secure`, `SameSite=Strict` cookie
+- Refresh token **yalnızca** `httpOnly`, `Secure`, `SameSite=Strict` cookie'de taşınır (path `/api/v1/auth`); yanıt gövdesinde dönmez, istek gövdesinde kabul edilmez. Böylece XSS ile çalıştırılan bir script onu okuyamaz
+- Tarayıcı dışı istemciler (CLI, otomasyon) refresh token kullanmaz; workspace kapsamlı API key kullanır
 - Otomasyon için workspace kapsamlı API key (hash'li, prefix ile tanınır)
 
 ## Sonuçlar

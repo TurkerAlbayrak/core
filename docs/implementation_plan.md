@@ -356,7 +356,7 @@ Gün 7'de orchestrator node'ları **in-process** (`asyncio.TaskGroup`) çalışt
 
 ## 10. API tasarımı
 
-**Kurallar:** `/api/v1` öneki · response zarfı `{ "data": ..., "meta": ... }` · hata `{ "error": { "code", "message", "details", "request_id" } }` · cursor pagination (`?cursor=&limit=`) · workspace kapsamı `X-Workspace-Id` header'ı.
+**Kurallar:** `/api/v1` öneki · response zarfı `{ "data": ..., "meta": ... }` · hata `{ "error": { "code", "message", "details", "request_id" } }` · cursor pagination (`?cursor=&limit=`) · workspace kapsamı path ile: workspace'e ait uçlar `/workspaces/{ws}/…` altındadır (tablo kısalık için öneki yazmaz).
 
 | Grup | Endpoint'ler | Gün |
 |---|---|---|
@@ -369,7 +369,7 @@ Gün 7'de orchestrator node'ları **in-process** (`asyncio.TaskGroup`) çalışt
 | Execution | `POST /workflows/{id}/execute`, `GET /executions`, `GET /executions/{id}`, `GET /executions/{id}/nodes`, `POST /executions/{id}/cancel`, `POST /executions/{id}/retry` | 7, 10 |
 | Queue/Worker | `GET /queues`, `GET /workers`, `GET /dlq`, `POST /dlq/{id}/requeue` | 10, 11 |
 | Trigger | `POST /hooks/{token}`, `GET/POST /workflows/{id}/schedules` | 11 |
-| Realtime | `WS /ws?workspace_id=` | 15 |
+| Realtime | `WS /workspaces/{ws}/ws` | 15 |
 | Time Travel | `POST /executions/{id}/replay`, `GET /executions/{a}/diff/{b}` | 16 |
 | Approval | `GET /approvals`, `POST /approvals/{id}/approve`, `/reject` | 17 |
 | Version | `GET /workflows/{id}/branches`, `GET /workflows/{id}/versions/{a}/diff/{b}`, `POST /workflows/{id}/rollback`, `PUT /workflows/{id}/environments/{env}` | 18 |

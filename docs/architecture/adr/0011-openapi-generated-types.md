@@ -1,6 +1,6 @@
 # ADR-0011: Frontend tipleri OpenAPI'den üretilir
 
-- **Durum:** Önerildi
+- **Durum:** Kabul edildi
 - **Tarih:** 2026-12-08
 
 ## Bağlam

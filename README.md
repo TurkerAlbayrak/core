@@ -283,6 +283,31 @@ Invoke-RestMethod http://localhost:8000/ready    # PostgreSQL + Redis kontrolü
 
 API dokümantasyonu: http://localhost:8000/docs · Geliştirme ortamı ve kontroller: [CONTRIBUTING.md](CONTRIBUTING.md)
 
+### Kimlik doğrulama
+
+```powershell
+$api  = "http://localhost:8000/api/v1"
+$body = @{ email = "ada@example.com"; password = "correct horse battery"; display_name = "Ada" } | ConvertTo-Json
+Invoke-RestMethod "$api/auth/register" -Method Post -ContentType "application/json" -Body $body
+
+$login = Invoke-RestMethod "$api/auth/login" -Method Post -ContentType "application/json" `
+  -Body (@{ email = "ada@example.com"; password = "correct horse battery" } | ConvertTo-Json)
+$auth = @{ Authorization = "Bearer $($login.data.access_token)" }
+
+$ws = Invoke-RestMethod "$api/workspaces" -Method Post -Headers $auth -ContentType "application/json" `
+  -Body (@{ name = "Ops" } | ConvertTo-Json)
+Invoke-RestMethod "$api/me" -Headers $auth
+```
+
+| Konu | Davranış |
+|---|---|
+| Access token | JWT (HS256), 15 dk; `Authorization: Bearer …` |
+| Refresh token | Opak, 14 gün, DB'de SHA-256 hash; her `/auth/refresh` yenisini verir. Kullanılmış token tekrar gelirse o oturum ailesinin tamamı iptal edilir |
+| Tarayıcı | Refresh token `httpOnly`, `SameSite=Strict` cookie olarak da gönderilir (yalnızca `/api/v1/auth` yoluna) |
+| Workspace kapsamı | `/workspaces/{id}/…` yolu veya `X-Workspace-Id` header'ı; üye olunmayan workspace **404** döner |
+| API key | `X-API-Key: fc_<prefix>_<secret>`; yalnızca oluşturulduğunda bir kez gösterilir, kendi rolüyle (owner hariç) tek workspace'te çalışır; üye/anahtar yönetemez |
+| Production | `FLOWCORE_JWT_SECRET` en az 32 karakter olmalı, aksi halde uygulama başlamaz |
+
 ---
 
 ## Yol haritası

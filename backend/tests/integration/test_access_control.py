@@ -24,13 +24,10 @@ class Call:
     method: str
     path: str  # {ws} is replaced by the workspace id
     json: dict[str, Any] | None = None
-    scoped_by_header: bool = False
 
     async def send(
         self, client: AsyncClient, workspace_id: uuid.UUID, headers: dict[str, str]
     ) -> Any:
-        if self.scoped_by_header:
-            headers = headers | {"X-Workspace-Id": str(workspace_id)}
         return await client.request(
             self.method,
             self.path.format(ws=workspace_id),
@@ -50,8 +47,8 @@ MATRIX = [
         ),
         MANAGERS,
     ),
-    (Call("GET", "/api/v1/api-keys", scoped_by_header=True), MANAGERS),
-    (Call("POST", "/api/v1/api-keys", {"name": "ci"}, scoped_by_header=True), MANAGERS),
+    (Call("GET", "/api/v1/workspaces/{ws}/api-keys"), MANAGERS),
+    (Call("POST", "/api/v1/workspaces/{ws}/api-keys", {"name": "ci"}), MANAGERS),
 ]
 
 
@@ -110,8 +107,8 @@ FOREIGN_CALLS = [
     Call("DELETE", "/api/v1/workspaces/{ws}"),
     Call("GET", "/api/v1/workspaces/{ws}/members"),
     Call("POST", "/api/v1/workspaces/{ws}/members", {"email": "x@example.com", "role": "owner"}),
-    Call("GET", "/api/v1/api-keys", scoped_by_header=True),
-    Call("POST", "/api/v1/api-keys", {"name": "x"}, scoped_by_header=True),
+    Call("GET", "/api/v1/workspaces/{ws}/api-keys"),
+    Call("POST", "/api/v1/workspaces/{ws}/api-keys", {"name": "x"}),
 ]
 
 
@@ -160,9 +157,10 @@ async def test_api_key_cannot_be_revoked_from_another_workspace(
 ) -> None:
     key_of_b, raw_key = await make_api_key(session, tenants.b)
 
+    # Alice manages A, and names B's key through A's URL.
     response = await api_client.delete(
-        f"/api/v1/api-keys/{key_of_b.id}",
-        headers=auth_headers(tenants.alice) | {"X-Workspace-Id": str(tenants.a.id)},
+        f"/api/v1/workspaces/{tenants.a.id}/api-keys/{key_of_b.id}",
+        headers=auth_headers(tenants.alice),
     )
     still_works = await api_client.get(
         f"/api/v1/workspaces/{tenants.b.id}/members", headers={"X-API-Key": raw_key}
@@ -194,19 +192,10 @@ async def test_api_key_listing_is_scoped(
     await make_api_key(session, tenants.b)
 
     response = await api_client.get(
-        "/api/v1/api-keys",
-        headers=auth_headers(tenants.alice) | {"X-Workspace-Id": str(tenants.a.id)},
+        f"/api/v1/workspaces/{tenants.a.id}/api-keys", headers=auth_headers(tenants.alice)
     )
 
     assert [key["id"] for key in response.json()["data"]] == [str(own_key.id)]
-
-
-async def test_scoped_route_requires_workspace_header(
-    api_client: AsyncClient, tenants: Tenants, auth_headers: AuthHeaders
-) -> None:
-    response = await api_client.get("/api/v1/api-keys", headers=auth_headers(tenants.alice))
-
-    assert response.status_code == 422
 
 
 async def test_scoped_route_requires_authentication(

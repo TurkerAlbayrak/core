@@ -34,8 +34,8 @@ class Settings(BaseSettings):
         description="Render logs as JSON. Defaults to true outside the local environment.",
     )
 
-    database_url: str = "postgresql+asyncpg://flowcore:flowcore@localhost:5432/flowcore"
-    redis_url: str = "redis://localhost:6379/0"
+    database_url: str = "postgresql+asyncpg://flowcore:flowcore@127.0.0.1:5432/flowcore"
+    redis_url: str = "redis://127.0.0.1:6379/0"
     dependency_timeout_seconds: float = Field(default=2.0, gt=0)
 
     @property

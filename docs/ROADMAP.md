@@ -139,6 +139,7 @@ Kod yazılmaz; yalnızca tasarım dokümanları.
 - Execution ve node durum makineleri (`pending → running → succeeded/failed/skipped/waiting`)
 - Node'lar arası standart veri sözleşmesi (item listesi + metadata)
 - Basit expression çözümleme (önceki node çıktısına referans)
+- Eşzamanlılık test düzeni: her test tek transaction'da çalıştığı için kilit ve yarış hataları görünmez; orchestrator'dan önce ayrı bağlantılarla çalışan küçük bir fixture seti (ör. iki oturumun aynı execution satırını kilitlemesi)
 - **Çıktı:** DAG ve durum geçişleri birim testleriyle doğrulanmış
 
 #### Gün 7 — 16 Aralık Çarşamba · Execution orchestrator
@@ -250,6 +251,7 @@ Kod yazılmaz; yalnızca tasarım dokümanları.
 #### Gün 21 — 6 Ocak Çarşamba · Güvenlik
 - Credential şifreleme (AES-GCM, anahtar ortam değişkeninden), secret yönetimi
 - Rate limiting, audit log
+- `X-Request-Id`'yi yalnızca güvenilir proxy'den kabul eden ayar (şu an her istemciden kabul ediliyor)
 - Code Execution node: ayrı sandbox konteyner, CPU / bellek / süre limiti, ağ kısıtı
 - Güvenlik kontrol listesi ve gözden geçirme
 - **Çıktı:** güvenlik testleri geçiyor

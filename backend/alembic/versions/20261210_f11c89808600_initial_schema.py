@@ -159,8 +159,8 @@ def upgrade() -> None:
             ondelete="SET NULL",
         ),
         sa.ForeignKeyConstraint(
-            ["parent_version_id"],
-            ["workflow_versions.id"],
+            ["parent_version_id", "workflow_id"],
+            ["workflow_versions.id", "workflow_versions.workflow_id"],
             name=op.f("fk_workflow_versions_parent_version_id_workflow_versions"),
         ),
         sa.ForeignKeyConstraint(
@@ -176,17 +176,20 @@ def upgrade() -> None:
             "number",
             name=op.f("uq_workflow_versions_workflow_id_branch_number"),
         ),
+        sa.UniqueConstraint("workflow_id", "id", name=op.f("uq_workflow_versions_workflow_id_id")),
     )
     op.create_index(
         op.f("ix_workflow_versions_workflow_id"), "workflow_versions", ["workflow_id"], unique=False
     )
     # workflows <-> workflow_versions is circular, so this FK is added once both tables exist.
+    # Composite, so the active version must belong to the same workflow; MATCH SIMPLE
+    # (the default) skips the check while active_version_id is NULL.
     op.create_foreign_key(
         op.f("fk_workflows_active_version_id_workflow_versions"),
         "workflows",
         "workflow_versions",
-        ["active_version_id"],
-        ["id"],
+        ["active_version_id", "id"],
+        ["id", "workflow_id"],
     )
 
     # ADR-0005: versions are immutable. The application never updates them; the trigger

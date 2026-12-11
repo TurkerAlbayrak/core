@@ -1,6 +1,6 @@
 # ADR-0005: Değişmez JSONB workflow sürümleri
 
-- **Durum:** Önerildi
+- **Durum:** Kabul edildi
 - **Tarih:** 2026-12-08
 
 ## Bağlam

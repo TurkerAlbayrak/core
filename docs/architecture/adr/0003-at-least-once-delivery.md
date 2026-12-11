@@ -1,6 +1,6 @@
 # ADR-0003: At-least-once teslim + idempotency
 
-- **Durum:** Önerildi
+- **Durum:** Kabul edildi
 - **Tarih:** 2026-12-08
 
 ## Bağlam

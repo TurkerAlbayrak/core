@@ -1,6 +1,6 @@
 # ADR-0008: Kısıtlı expression dili
 
-- **Durum:** Önerildi
+- **Durum:** Kabul edildi
 - **Tarih:** 2026-12-08
 
 ## Bağlam

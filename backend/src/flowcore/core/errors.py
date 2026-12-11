@@ -42,6 +42,7 @@ class AppError(Exception):
     """Base class for errors that are safe to show to the client."""
 
     status_code: ClassVar[int] = status.HTTP_500_INTERNAL_SERVER_ERROR
+    headers: ClassVar[Mapping[str, str] | None] = None
     code: str = "internal"
     message: str = "Internal server error"
 
@@ -66,6 +67,8 @@ class BadRequestError(AppError):
 
 class UnauthorizedError(AppError):
     status_code = status.HTTP_401_UNAUTHORIZED
+    # RFC 9110: every 401 names the authentication scheme it expects.
+    headers: ClassVar[Mapping[str, str] | None] = {"WWW-Authenticate": "Bearer"}
     code = "auth.invalid_credentials"
     message = "Authentication required"
 
@@ -121,7 +124,12 @@ def _render(request: Request, exc: Exception) -> JSONResponse:
     match exc:
         case AppError():
             return _error_response(
-                request, exc.status_code, code=exc.code, message=exc.message, details=exc.details
+                request,
+                exc.status_code,
+                code=exc.code,
+                message=exc.message,
+                details=exc.details,
+                headers=exc.headers,
             )
         case RequestValidationError():
             details = [

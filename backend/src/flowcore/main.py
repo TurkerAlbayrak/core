@@ -13,7 +13,9 @@ from flowcore.core.errors import ERROR_RESPONSES, register_exception_handlers
 from flowcore.core.logging import configure_logging, get_logger
 from flowcore.core.middleware import RequestIdMiddleware
 from flowcore.core.redis import create_redis, ping_redis
+from flowcore.modules.auth.router import router as auth_router
 from flowcore.modules.monitoring.router import router as monitoring_router
+from flowcore.modules.workspaces.router import router as workspaces_router
 
 logger = get_logger(__name__)
 
@@ -53,6 +55,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestIdMiddleware)
     register_exception_handlers(app)
     app.include_router(monitoring_router)
+    app.include_router(auth_router)
+    app.include_router(workspaces_router)
     return app
 
 

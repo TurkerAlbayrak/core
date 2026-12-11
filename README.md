@@ -283,6 +283,31 @@ Invoke-RestMethod http://localhost:8000/ready    # PostgreSQL + Redis kontrolü
 
 API dokümantasyonu: http://localhost:8000/docs · Geliştirme ortamı ve kontroller: [CONTRIBUTING.md](CONTRIBUTING.md)
 
+### Kimlik doğrulama
+
+```powershell
+$api  = "http://localhost:8000/api/v1"
+$body = @{ email = "ada@example.com"; password = "correct horse battery"; display_name = "Ada" } | ConvertTo-Json
+Invoke-RestMethod "$api/auth/register" -Method Post -ContentType "application/json" -Body $body
+
+$login = Invoke-RestMethod "$api/auth/login" -Method Post -ContentType "application/json" `
+  -Body (@{ email = "ada@example.com"; password = "correct horse battery" } | ConvertTo-Json)
+$auth = @{ Authorization = "Bearer $($login.data.access_token)" }
+
+$ws = Invoke-RestMethod "$api/workspaces" -Method Post -Headers $auth -ContentType "application/json" `
+  -Body (@{ name = "Ops" } | ConvertTo-Json)
+Invoke-RestMethod "$api/me" -Headers $auth
+```
+
+| Konu | Davranış |
+|---|---|
+| Access token | JWT (HS256), 15 dk; `Authorization: Bearer …` |
+| Refresh token | Opak, 14 gün, DB'de SHA-256 hash; her `/auth/refresh` yenisini verir. Kullanılmış token tekrar gelirse o oturum ailesinin tamamı iptal edilir |
+| Refresh taşıma | Yalnızca `httpOnly`, `SameSite=Strict` cookie (yol `/api/v1/auth`); yanıt gövdesinde dönmez, gövdeyle gönderilen token kabul edilmez. Tarayıcı dışı istemciler API key kullanır |
+| Workspace kapsamı | Workspace'e ait her uç `/api/v1/workspaces/{id}/…` altında (ör. `/workspaces/{id}/api-keys`); üye olunmayan workspace **404** döner |
+| API key | `X-API-Key: fc_<prefix>_<secret>`; yalnızca oluşturulduğunda bir kez gösterilir, kendi rolüyle (owner hariç) tek workspace'te çalışır; üye/anahtar yönetemez |
+| Production | `FLOWCORE_JWT_SECRET` en az 32 karakter olmalı, aksi halde uygulama başlamaz |
+
 ---
 
 ## Yol haritası

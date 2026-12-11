@@ -4,12 +4,14 @@ Used by Alembic and the test suite; application code imports models from their o
 """
 
 from flowcore.core.db import Base
-from flowcore.modules.auth.models import User
+from flowcore.modules.auth.models import RefreshToken, User
 from flowcore.modules.workflows.models import Workflow, WorkflowVersion
-from flowcore.modules.workspaces.models import Workspace, WorkspaceMember, WorkspaceRole
+from flowcore.modules.workspaces.models import ApiKey, Workspace, WorkspaceMember, WorkspaceRole
 
 __all__ = [
+    "ApiKey",
     "Base",
+    "RefreshToken",
     "User",
     "Workflow",
     "WorkflowVersion",

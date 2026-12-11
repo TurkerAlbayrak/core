@@ -303,8 +303,8 @@ Invoke-RestMethod "$api/me" -Headers $auth
 |---|---|
 | Access token | JWT (HS256), 15 dk; `Authorization: Bearer …` |
 | Refresh token | Opak, 14 gün, DB'de SHA-256 hash; her `/auth/refresh` yenisini verir. Kullanılmış token tekrar gelirse o oturum ailesinin tamamı iptal edilir |
-| Tarayıcı | Refresh token `httpOnly`, `SameSite=Strict` cookie olarak da gönderilir (yalnızca `/api/v1/auth` yoluna) |
-| Workspace kapsamı | `/workspaces/{id}/…` yolu veya `X-Workspace-Id` header'ı; üye olunmayan workspace **404** döner |
+| Refresh taşıma | Yalnızca `httpOnly`, `SameSite=Strict` cookie (yol `/api/v1/auth`); yanıt gövdesinde dönmez, gövdeyle gönderilen token kabul edilmez. Tarayıcı dışı istemciler API key kullanır |
+| Workspace kapsamı | Workspace'e ait her uç `/api/v1/workspaces/{id}/…` altında (ör. `/workspaces/{id}/api-keys`); üye olunmayan workspace **404** döner |
 | API key | `X-API-Key: fc_<prefix>_<secret>`; yalnızca oluşturulduğunda bir kez gösterilir, kendi rolüyle (owner hariç) tek workspace'te çalışır; üye/anahtar yönetemez |
 | Production | `FLOWCORE_JWT_SECRET` en az 32 karakter olmalı, aksi halde uygulama başlamaz |
 

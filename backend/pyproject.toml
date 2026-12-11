@@ -64,6 +64,9 @@ markers = ["integration: requires running PostgreSQL and Redis"]
 [tool.coverage.run]
 source = ["flowcore"]
 branch = true
+# SQLAlchemy's async layer runs ORM code in greenlets; without this, lines after awaits
+# on the database are reported as missed.
+concurrency = ["thread", "greenlet"]
 
 [tool.coverage.report]
 fail_under = 80

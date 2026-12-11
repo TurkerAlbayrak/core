@@ -12,7 +12,6 @@ from flowcore.core.responses import Envelope
 from flowcore.modules.auth import service
 from flowcore.modules.auth.schemas import (
     LoginRequest,
-    RefreshRequest,
     RegisterRequest,
     TokenResponse,
     UserOut,
@@ -32,7 +31,7 @@ def _token_response(
 ) -> TokenResponse:
     now = datetime.now(UTC)
     refresh_expires_in = int((tokens.refresh_expires_at - now).total_seconds())
-    # Browsers keep the refresh token where scripts cannot read it (ADR-0009).
+    # The refresh token lives only in this cookie, where scripts cannot read it (ADR-0009).
     response.set_cookie(
         REFRESH_COOKIE,
         tokens.refresh_token,
@@ -45,7 +44,6 @@ def _token_response(
     return TokenResponse(
         access_token=tokens.access_token,
         expires_in=int((tokens.access_expires_at - now).total_seconds()),
-        refresh_token=tokens.refresh_token,
         refresh_expires_in=refresh_expires_in,
     )
 
@@ -72,14 +70,12 @@ async def refresh(
     response: Response,
     session: SessionDep,
     settings: SettingsDep,
-    cookie_token: RefreshCookie = None,
-    body: RefreshRequest | None = None,
+    refresh_token: RefreshCookie = None,
 ) -> Envelope[TokenResponse]:
-    """Exchange a refresh token for a new pair. The old refresh token stops working."""
-    token = (body.refresh_token if body else None) or cookie_token
-    if not token:
+    """Exchange the refresh cookie for a new pair. The old refresh token stops working."""
+    if not refresh_token:
         raise UnauthorizedError("Refresh token required", code="auth.invalid_token")
-    tokens = await service.refresh(session, settings, refresh_token=token)
+    tokens = await service.refresh(session, settings, refresh_token=refresh_token)
     return Envelope(data=_token_response(tokens, response, settings))
 
 
@@ -87,11 +83,9 @@ async def refresh(
 async def logout(
     response: Response,
     session: SessionDep,
-    cookie_token: RefreshCookie = None,
-    body: RefreshRequest | None = None,
+    refresh_token: RefreshCookie = None,
 ) -> None:
     """End the session: every refresh token from the same login is revoked."""
-    token = (body.refresh_token if body else None) or cookie_token
-    if token:
-        await service.logout(session, refresh_token=token)
+    if refresh_token:
+        await service.logout(session, refresh_token=refresh_token)
     response.delete_cookie(REFRESH_COOKIE, path=REFRESH_COOKIE_PATH)

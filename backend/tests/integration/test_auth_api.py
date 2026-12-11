@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import FastAPI
-from httpx2 import AsyncClient
+from httpx2 import AsyncClient, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,17 +17,37 @@ from tests.factories import make_user, make_workspace
 pytestmark = pytest.mark.integration
 
 PASSWORD = "correct horse battery"
+REFRESH_COOKIE = "flowcore_refresh"
 
 
 async def _user_with_password(session: AsyncSession, **overrides: object) -> User:
     return await make_user(session, password_hash=hash_password(PASSWORD), **overrides)
 
 
-async def _login(client: AsyncClient, email: str, password: str = PASSWORD) -> dict[str, str]:
+async def _login(
+    client: AsyncClient, email: str, password: str = PASSWORD
+) -> tuple[dict[str, str], str]:
+    """Log in; returns the response data and the refresh token from the cookie."""
     response = await client.post("/api/v1/auth/login", json={"email": email, "password": password})
     assert response.status_code == 200, response.text
-    tokens: dict[str, str] = response.json()["data"]
-    return tokens
+    data: dict[str, str] = response.json()["data"]
+    return data, response.cookies[REFRESH_COOKIE]
+
+
+async def _post_with_cookie(client: AsyncClient, path: str, refresh_token: str | None) -> Response:
+    """POST to an auth endpoint as a browser holding exactly this refresh cookie."""
+    client.cookies.clear()
+    if refresh_token is not None:
+        client.cookies.set(REFRESH_COOKIE, refresh_token)
+    return await client.post(path)
+
+
+async def _refresh(client: AsyncClient, refresh_token: str | None) -> Response:
+    return await _post_with_cookie(client, "/api/v1/auth/refresh", refresh_token)
+
+
+async def _logout(client: AsyncClient, refresh_token: str | None) -> Response:
+    return await _post_with_cookie(client, "/api/v1/auth/logout", refresh_token)
 
 
 # --- Register --------------------------------------------------------------------------
@@ -102,7 +122,9 @@ async def test_login_returns_tokens_and_sets_refresh_cookie(
     data = response.json()["data"]
     assert data["token_type"] == "bearer"
     assert 0 < data["expires_in"] <= settings.access_token_ttl_seconds
-    assert data["refresh_token"]
+    # The refresh token never appears in the body, only in the httpOnly cookie (ADR-0009).
+    assert "refresh_token" not in data
+    assert 0 < data["refresh_expires_in"] <= settings.refresh_token_ttl_seconds
     cookie = response.headers["set-cookie"]
     assert "flowcore_refresh=" in cookie
     assert "HttpOnly" in cookie
@@ -165,7 +187,7 @@ async def test_me_returns_user_and_memberships(
 
 async def test_login_token_works_on_me(api_client: AsyncClient, session: AsyncSession) -> None:
     user = await _user_with_password(session)
-    tokens = await _login(api_client, user.email)
+    tokens, _ = await _login(api_client, user.email)
 
     response = await api_client.get(
         "/api/v1/me", headers={"Authorization": f"Bearer {tokens['access_token']}"}
@@ -230,15 +252,14 @@ async def test_refresh_rotates_the_refresh_token(
     api_client: AsyncClient, session: AsyncSession
 ) -> None:
     user = await _user_with_password(session)
-    first = await _login(api_client, user.email)
+    first, first_refresh = await _login(api_client, user.email)
 
-    response = await api_client.post(
-        "/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]}
-    )
+    response = await _refresh(api_client, first_refresh)
 
     assert response.status_code == 200
     second = response.json()["data"]
-    assert second["refresh_token"] != first["refresh_token"]
+    assert "refresh_token" not in second
+    assert response.cookies[REFRESH_COOKIE] != first_refresh
     assert second["access_token"] != first["access_token"]
     families = await session.scalar(select(func.count(func.distinct(RefreshToken.family_id))))
     assert families == 1
@@ -248,13 +269,11 @@ async def test_reused_refresh_token_revokes_the_whole_family(
     api_client: AsyncClient, session: AsyncSession
 ) -> None:
     user = await _user_with_password(session)
-    stolen = (await _login(api_client, user.email))["refresh_token"]
-    rotated = (
-        await api_client.post("/api/v1/auth/refresh", json={"refresh_token": stolen})
-    ).json()["data"]["refresh_token"]
+    _, stolen = await _login(api_client, user.email)
+    rotated = (await _refresh(api_client, stolen)).cookies[REFRESH_COOKIE]
 
-    reuse = await api_client.post("/api/v1/auth/refresh", json={"refresh_token": stolen})
-    after = await api_client.post("/api/v1/auth/refresh", json={"refresh_token": rotated})
+    reuse = await _refresh(api_client, stolen)
+    after = await _refresh(api_client, rotated)
 
     assert reuse.status_code == 401
     assert reuse.json()["error"]["code"] == "auth.token_reused"
@@ -267,46 +286,59 @@ async def test_other_sessions_survive_a_revoked_family(
     api_client: AsyncClient, session: AsyncSession
 ) -> None:
     user = await _user_with_password(session)
-    laptop = await _login(api_client, user.email)
-    phone = await _login(api_client, user.email)
+    _, laptop = await _login(api_client, user.email)
+    _, phone = await _login(api_client, user.email)
 
-    await api_client.post("/api/v1/auth/logout", json={"refresh_token": laptop["refresh_token"]})
-    response = await api_client.post(
-        "/api/v1/auth/refresh", json={"refresh_token": phone["refresh_token"]}
-    )
+    await _logout(api_client, laptop)
+    response = await _refresh(api_client, phone)
 
     assert response.status_code == 200
 
 
-async def test_refresh_reads_the_cookie(api_client: AsyncClient, session: AsyncSession) -> None:
+async def test_refresh_uses_the_cookie_from_login(
+    api_client: AsyncClient, session: AsyncSession
+) -> None:
     user = await _user_with_password(session)
     await _login(api_client, user.email)
 
-    # The login response stored the cookie in the client's jar; no body this time.
+    # The login response stored the cookie in the client's jar.
     response = await api_client.post("/api/v1/auth/refresh")
 
     assert response.status_code == 200
 
 
+async def test_refresh_token_in_the_body_is_ignored(
+    api_client: AsyncClient, session: AsyncSession
+) -> None:
+    user = await _user_with_password(session)
+    _, refresh_token = await _login(api_client, user.email)
+    api_client.cookies.clear()
+
+    response = await api_client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_token})
+
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "auth.invalid_token"
+
+
 async def test_expired_refresh_token(api_client: AsyncClient, session: AsyncSession) -> None:
     user = await _user_with_password(session)
-    tokens = await _login(api_client, user.email)
+    _, refresh_token = await _login(api_client, user.email)
     stored = await session.scalar(select(RefreshToken).where(RefreshToken.user_id == user.id))
     assert stored is not None
     stored.expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await session.flush()
 
-    response = await api_client.post(
-        "/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
-    )
+    response = await _refresh(api_client, refresh_token)
 
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "auth.token_expired"
 
 
-@pytest.mark.parametrize("body", [{}, {"refresh_token": "unknown"}])
-async def test_refresh_without_a_valid_token(api_client: AsyncClient, body: dict[str, str]) -> None:
-    response = await api_client.post("/api/v1/auth/refresh", json=body)
+@pytest.mark.parametrize("refresh_token", [None, "unknown"], ids=["missing", "unknown"])
+async def test_refresh_without_a_valid_token(
+    api_client: AsyncClient, refresh_token: str | None
+) -> None:
+    response = await _refresh(api_client, refresh_token)
 
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "auth.invalid_token"
@@ -319,14 +351,10 @@ async def test_logout_revokes_the_refresh_token(
     api_client: AsyncClient, session: AsyncSession
 ) -> None:
     user = await _user_with_password(session)
-    tokens = await _login(api_client, user.email)
+    _, refresh_token = await _login(api_client, user.email)
 
-    logout = await api_client.post(
-        "/api/v1/auth/logout", json={"refresh_token": tokens["refresh_token"]}
-    )
-    refresh = await api_client.post(
-        "/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
-    )
+    logout = await _logout(api_client, refresh_token)
+    refresh = await _refresh(api_client, refresh_token)
 
     assert logout.status_code == 204
     assert 'flowcore_refresh=""' in logout.headers["set-cookie"]
@@ -334,8 +362,8 @@ async def test_logout_revokes_the_refresh_token(
 
 
 async def test_logout_is_idempotent(api_client: AsyncClient) -> None:
-    first = await api_client.post("/api/v1/auth/logout", json={"refresh_token": "unknown"})
-    second = await api_client.post("/api/v1/auth/logout")
+    first = await _logout(api_client, "unknown")
+    second = await _logout(api_client, None)
 
     assert first.status_code == second.status_code == 204
 
@@ -344,13 +372,11 @@ async def test_deactivated_user_cannot_refresh(
     api_client: AsyncClient, session: AsyncSession
 ) -> None:
     user = await _user_with_password(session)
-    tokens = await _login(api_client, user.email)
+    _, refresh_token = await _login(api_client, user.email)
     user.is_active = False
     await session.flush()
 
-    response = await api_client.post(
-        "/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]}
-    )
+    response = await _refresh(api_client, refresh_token)
 
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "auth.invalid_token"

@@ -23,17 +23,12 @@ class LoginRequest(BaseModel):
     password: Annotated[str, Field(max_length=128)]
 
 
-class RefreshRequest(BaseModel):
-    """Body for non-browser clients; browsers send the refresh cookie instead."""
-
-    refresh_token: Annotated[str | None, Field(max_length=256)] = None
-
-
 class TokenResponse(BaseModel):
+    """The refresh token itself is only ever sent as an httpOnly cookie (ADR-0009)."""
+
     access_token: str
     token_type: Literal["bearer"] = "bearer"  # noqa: S105
     expires_in: int = Field(description="Access token lifetime in seconds")
-    refresh_token: str
     refresh_expires_in: int = Field(description="Refresh token lifetime in seconds")
 
 

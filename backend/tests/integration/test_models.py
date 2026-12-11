@@ -103,6 +103,65 @@ async def test_workflow_points_to_its_active_version(session: AsyncSession) -> N
     assert loaded.is_deleted is False
 
 
+async def test_workflow_without_active_version_is_allowed(session: AsyncSession) -> None:
+    workspace = await make_workspace(session)
+    workflow, _ = await make_workflow(session, workspace)
+
+    # MATCH SIMPLE: a NULL active_version_id skips the composite FK check.
+    workflow.active_version_id = None
+    await session.flush()
+
+    assert (
+        await session.scalar(select(Workflow.active_version_id).where(Workflow.id == workflow.id))
+        is None
+    )
+
+
+@pytest.mark.parametrize("same_workspace", [True, False], ids=["same-workspace", "other-workspace"])
+async def test_active_version_must_belong_to_the_workflow(
+    session: AsyncSession, same_workspace: bool
+) -> None:
+    workspace = await make_workspace(session)
+    other_workspace = workspace if same_workspace else await make_workspace(session)
+    workflow, _ = await make_workflow(session, workspace)
+    _, foreign_version = await make_workflow(session, other_workspace)
+
+    workflow.active_version_id = foreign_version.id
+    with pytest.raises(IntegrityError, match="fk_workflows_active_version_id_workflow_versions"):
+        await session.flush()
+
+
+async def test_parent_version_must_belong_to_the_same_workflow(session: AsyncSession) -> None:
+    workspace = await make_workspace(session)
+    workflow, version = await make_workflow(session, workspace)
+    other_workflow, _ = await make_workflow(session, workspace)
+
+    session.add(
+        WorkflowVersion(
+            workflow_id=workflow.id,
+            number=2,
+            parent_version_id=version.id,
+            definition={},
+            checksum="x",
+        )
+    )
+    await session.flush()
+
+    session.add(
+        WorkflowVersion(
+            workflow_id=other_workflow.id,
+            number=2,
+            parent_version_id=version.id,
+            definition={},
+            checksum="x",
+        )
+    )
+    with pytest.raises(
+        IntegrityError, match="fk_workflow_versions_parent_version_id_workflow_versions"
+    ):
+        await session.flush()
+
+
 async def test_version_number_is_unique_per_branch(session: AsyncSession) -> None:
     workspace = await make_workspace(session)
     workflow, _ = await make_workflow(session, workspace)

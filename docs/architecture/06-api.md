@@ -18,7 +18,7 @@ Geliştirme başladıktan sonra tek doğruluk kaynağı otomatik üretilen OpenA
 | Uzun işlemler | `202 Accepted` + kaynak id; durum GET ile veya WS ile izlenir |
 | Rate limit | `429` + `Retry-After`; varsayılan kullanıcı başı 100 istek/dk · **Gün 21**'de eklenir, o güne kadar uygulanmaz |
 
-Workspace kapsamı için path seçildi: kural tek, kapsam URL'den okunur (log, link, önbellek anahtarı) ve özel header gerektirmediği için tarayıcıda ek CORS izni istemez. Workspace'e bağlı olmayan uçlar (`/auth`, `/me`, `GET/POST /workspaces`, `/nodes`, `/hooks`) önek almaz.
+Workspace kapsamı için path seçildi: kural tek, kapsam URL'den okunur (log, link, önbellek anahtarı) ve özel header gerektirmediği için tarayıcıda ek CORS izni istemez. Workspace'e bağlı olmayan uçlar (`/auth`, `/me`, `GET/POST /workspaces`, `/nodes`, `/system`, `/hooks`) önek almaz.
 
 ## Hata kodları
 
@@ -40,7 +40,7 @@ Workspace kapsamı için path seçildi: kural tek, kapsam URL'den okunur (log, l
 | Workspace ayarları, silme | ✔ | | | | |
 | Üye / API key / credential yönetimi | ✔ | ✔ | | | |
 | Workflow oluştur / düzenle / çalıştır | ✔ | ✔ | ✔ | | |
-| Görüntüleme (workflow, execution, worker) | ✔ | ✔ | ✔ | ✔ | ✔ |
+| Görüntüleme (workflow, execution) | ✔ | ✔ | ✔ | ✔ | ✔ |
 | Onay ver / reddet | ✔ | ✔ | | | ✔ |
 | Production ortamına terfi | ✔ | ✔ | | | |
 
@@ -114,10 +114,12 @@ Workspace kapsamı için path seçildi: kural tek, kapsam URL'den okunur (log, l
 | GET | `/api/v1/workspaces/{ws}/executions/{a}/diff/{b}` | Node bazlı karşılaştırma | viewer | 16 |
 
 ### Queue, worker, DLQ
+Worker'lar ve kuyruklar tek bir workspace'e değil bütün sisteme aittir: bir worker her workspace'in işini alır, bir stream'de birden çok workspace'in mesajı bulunur. Bu yüzden bu iki uç workspace altında değil, sistem seviyesinde `/api/v1/system/…` altındadır. Erişim workspace rolüyle değil, kullanıcı üzerindeki `is_platform_admin` bayrağıyla verilir (bayrak ve migration Gün 11'de); workspace admin'i başka workspace'lerin yükünü göremez. Workspace kullanıcısı kendi işlerinin durumunu execution listesinden ve workspace kapsamlı DLQ'dan izler. DLQ kayıtları belirli bir workspace'in execution'ına ait olduğu için workspace altında kalır.
+
 | Yöntem | Yol | Açıklama | Yetki | Gün |
 |---|---|---|---|---|
-| GET | `/api/v1/workspaces/{ws}/queues` | Stream uzunlukları, pending, en eski bekleme | admin | 11 |
-| GET | `/api/v1/workspaces/{ws}/workers` | Worker listesi, kapasite, CPU/RAM, durum | admin | 11 |
+| GET | `/api/v1/system/queues` | Stream uzunlukları, pending, en eski bekleme (tüm sistem) | platform admin | 11 |
+| GET | `/api/v1/system/workers` | Worker listesi, kapasite, CPU/RAM, durum (tüm sistem) | platform admin | 11 |
 | GET | `/api/v1/workspaces/{ws}/dlq` | DLQ kayıtları (workspace kapsamlı) | admin | 10 |
 | POST | `/api/v1/workspaces/{ws}/dlq/{id}/requeue` | Yeniden kuyruğa al | admin | 10 |
 | DELETE | `/api/v1/workspaces/{ws}/dlq/{id}` | Kaydı kapat | admin | 10 |

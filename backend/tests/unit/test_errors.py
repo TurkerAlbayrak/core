@@ -6,7 +6,13 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from flowcore.config import Settings
-from flowcore.core.errors import ConflictError, ErrorDetail, NotFoundError, UnauthorizedError
+from flowcore.core.errors import (
+    ConflictError,
+    ErrorDetail,
+    NotFoundError,
+    UnauthorizedError,
+    UnprocessableError,
+)
 from flowcore.main import create_app
 
 
@@ -130,3 +136,25 @@ def test_unauthorized_names_the_auth_scheme(error_client: TestClient) -> None:
     assert response.status_code == 401
     assert response.headers["WWW-Authenticate"] == "Bearer"
     assert response.json()["error"]["code"] == "auth.token_expired"
+
+
+def test_unprocessable_error_is_422_with_details(settings: Settings) -> None:
+    app = create_app(settings)
+
+    @app.get("/test/unprocessable")
+    async def unprocessable() -> None:
+        raise UnprocessableError(
+            code="workflow.invalid_definition",
+            details=[ErrorDetail(message="cycle", loc=["definition", "edges"], type="cycle")],
+        )
+
+    with TestClient(app) as client:
+        response = client.get("/test/unprocessable")
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "workflow.invalid_definition"
+    assert error["message"] == "The request content is not valid"
+    assert error["details"] == [
+        {"message": "cycle", "loc": ["definition", "edges"], "type": "cycle"}
+    ]

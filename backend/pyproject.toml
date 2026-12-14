@@ -87,3 +87,10 @@ forbidden_modules = ["flowcore.modules"]
 name = "auth does not depend on workspaces"
 type = "layers"
 layers = ["flowcore.modules.workspaces", "flowcore.modules.auth"]
+
+[[tool.importlinter.contracts]]
+# Node types know nothing about how workflows are stored; workflows build on nodes.
+name = "nodes do not depend on workflows"
+type = "forbidden"
+source_modules = ["flowcore.modules.nodes"]
+forbidden_modules = ["flowcore.modules.workflows"]

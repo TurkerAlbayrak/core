@@ -91,6 +91,14 @@ class ConflictError(AppError):
     message = "Conflict with the current state of the resource"
 
 
+class UnprocessableError(AppError):
+    """Well-formed request whose content breaks a business rule (e.g. an invalid workflow)."""
+
+    status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+    code = "request.unprocessable"
+    message = "The request content is not valid"
+
+
 # Codes for errors raised by the framework itself (unknown route, wrong method, ...).
 _HTTP_ERROR_CODES = {
     status.HTTP_400_BAD_REQUEST: "request.invalid",

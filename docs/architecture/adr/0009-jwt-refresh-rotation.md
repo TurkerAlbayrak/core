@@ -17,6 +17,7 @@ API hem tarayıcıdan hem otomasyondan kullanılacak. Oturumlar iptal edilebilme
 - ✔ Çalınan refresh token tespit edilebilir
 - ✔ Access doğrulaması stateless
 - ✘ Access token 15 dk boyunca iptal edilemez → kısa ömürle sınırlanır
+- ✘ Kullanıcı adına çalışan bir CLI şimdilik yok (bilinçli karar). API key bir workspace'e ve role bağlıdır, bir kullanıcıya değil: `/me`, workspace listesi, üye ve API key yönetimi API key ile yapılamaz. Bu işlemler tarayıcı oturumu gerektirir; otomasyon yalnızca tek workspace içindeki workflow/execution işlerini yapar. İleride gerekirse kullanıcıya bağlı kişisel erişim token'ı (PAT) veya OAuth device flow ayrı bir ADR ile eklenir
 
 ## Alternatifler
 - **Sunucu oturumu:** basit ama her istekte depo erişimi.

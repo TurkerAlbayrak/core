@@ -63,7 +63,7 @@ flowchart TD
 ```
 
 - **Eşzamanlılık:** worker tek süreçte `asyncio` ile `concurrency` (varsayılan 10) görev çalıştırır. CPU-yoğun node'lar `long` havuzuna yönlendirilir ve process pool kullanır.
-- **Heartbeat:** 5 sn'de bir `HSET` + `EXPIRE 15`. Heartbeat'i olmayan worker `GET /workers`'da `offline` görünür.
+- **Heartbeat:** 5 sn'de bir `HSET` + `EXPIRE 15`. Heartbeat'i olmayan worker `GET /api/v1/system/workers`'da `offline` görünür.
 - **Lease:** bir görev `min_idle = node_timeout + 2 × heartbeat` süresince ack'lenmezse başka worker `XAUTOCLAIM` ile alır.
 - **Bayat görev kontrolü:** worker görevi almadan önce `node_runs` satırının `attempt`'i ve durumu mesajla eşleşiyor mu bakar; eşleşmiyorsa (iptal, daha yeni attempt, zaten tamamlanmış) ack'leyip atlar.
 
@@ -119,4 +119,4 @@ flowchart LR
 | orchestrator | N kopya, consumer group paylaşımı | Execution satır kilidi çakışması (aynı execution) |
 | scheduler | 2 kopya (aktif/yedek) | Tek aktif |
 
-Otomatik ölçekleme kapsam dışıdır; `GET /queues` kuyruk uzunluğu ve bekleme süresi metriği sağlar, ölçekleme kararı için temel oluşturur.
+Otomatik ölçekleme kapsam dışıdır; `GET /api/v1/system/queues` kuyruk uzunluğu ve bekleme süresi metriği sağlar, ölçekleme kararı için temel oluşturur.

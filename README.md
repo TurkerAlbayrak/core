@@ -308,6 +308,32 @@ Invoke-RestMethod "$api/me" -Headers $auth
 | API key | `X-API-Key: fc_<prefix>_<secret>`; yalnızca oluşturulduğunda bir kez gösterilir, kendi rolüyle (owner hariç) tek workspace'te çalışır; üye/anahtar yönetemez |
 | Production | `FLOWCORE_JWT_SECRET` en az 32 karakter olmalı, aksi halde uygulama başlamaz |
 
+### Workflow ve node'lar
+
+```powershell
+$wsUrl = "$api/workspaces/$($ws.data.workspace.id)"
+Invoke-RestMethod "$api/nodes" -Headers $auth          # node kataloğu (portlar, JSON Schema)
+$definition = @{
+  nodes = @(
+    @{ id = "start"; type = "trigger.manual" },
+    @{ id = "fetch"; type = "integration.http_request"; config = @{ url = "https://httpbin.org/json" } }
+  )
+  edges = @(@{ from = "start"; to = "fetch" })
+}
+Invoke-RestMethod "$wsUrl/workflows/validate" -Method Post -Headers $auth -ContentType "application/json" `
+  -Body (@{ definition = $definition } | ConvertTo-Json -Depth 10)
+Invoke-RestMethod "$wsUrl/workflows" -Method Post -Headers $auth -ContentType "application/json" `
+  -Body (@{ name = "Demo"; definition = $definition } | ConvertTo-Json -Depth 10)
+```
+
+| Konu | Davranış |
+|---|---|
+| Node'lar | `trigger.manual`, `logic.if` (yapısal koşullar → `true`/`false` portu), `data.transform` (rename/set/remove/keep), `integration.http_request`. Yeni node `flowcore.nodes` entry point'i ile çekirdeğe dokunmadan eklenir |
+| Doğrulama | Benzersiz id, kayıtlı tip, config şeması, tek trigger, var olan node/port'lara kenar, döngü yok (döngü yolu raporlanır), bağlantısız/erişilemeyen node yok, item şeması uyumu, `{{ $node.<id> }}` yalnızca ata node'lara. Tüm sorunlar tek seferde döner |
+| Sürümler | Her geçerli kayıt değişmez bir `workflow_version` olur (`number`, `parent_version_id`, SHA-256 `checksum`); aynı tanım tekrar kaydedilirse yeni sürüm açılmaz. `base_version_id` eski kalmışsa **409** |
+| Silme | Soft delete; sürümler saklanır |
+| Bilinen eksikler | Expression'lar henüz değerlendirilmiyor (Gün 6); HTTP node iç ağ adreslerini engellemiyor (SSRF, Gün 21) ve item başına değil çalıştırma başına bir istek atıyor |
+
 ---
 
 ## Yol haritası

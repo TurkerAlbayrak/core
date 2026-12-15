@@ -83,11 +83,16 @@ source_modules = ["flowcore.core"]
 forbidden_modules = ["flowcore.modules"]
 
 [[tool.importlinter.contracts]]
-# Workflows live in workspaces, workspaces build on identity (users, tokens); a lower
-# layer never depends on a higher one.
-name = "workflows, workspaces and auth are layered"
+# Executions run workflows, workflows live in workspaces, workspaces build on identity
+# (users, tokens); a lower layer never depends on a higher one.
+name = "executions, workflows, workspaces and auth are layered"
 type = "layers"
-layers = ["flowcore.modules.workflows", "flowcore.modules.workspaces", "flowcore.modules.auth"]
+layers = [
+    "flowcore.modules.executions",
+    "flowcore.modules.workflows",
+    "flowcore.modules.workspaces",
+    "flowcore.modules.auth",
+]
 
 [[tool.importlinter.contracts]]
 # Node types know nothing about how workflows are stored; workflows build on nodes.

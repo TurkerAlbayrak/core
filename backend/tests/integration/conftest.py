@@ -16,13 +16,18 @@ from alembic.config import Config
 from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
 from sqlalchemy import URL, make_url, pool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from flowcore.config import Environment, Settings
 from flowcore.core.deps import get_session
 from flowcore.core.security import create_access_token
 from flowcore.main import create_app
-from flowcore.models import User
+from flowcore.models import Base, User
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -84,6 +89,40 @@ async def session(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
         finally:
             await session.close()
             await transaction.rollback()
+
+
+@pytest.fixture
+async def committing_sessions(
+    engine: AsyncEngine,
+) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """Sessions that really commit, each on its own connection.
+
+    The ``session`` fixture keeps a test inside one transaction, where row locks and
+    unique-index races can never show up. Tests of concurrent behaviour open several of
+    these sessions instead; every table is emptied afterwards.
+    """
+    yield async_sessionmaker(engine, expire_on_commit=False)
+    tables = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
+    async with engine.begin() as connection:
+        await connection.execute(text(f"TRUNCATE {tables} CASCADE"))
+
+
+async def wait_until_blocked(engine: AsyncEngine, count: int = 1) -> None:
+    """Return once ``count`` other connections wait for a lock in this database (max 5 s).
+
+    Asking PostgreSQL is deterministic, unlike sleeping and hoping the other task has
+    reached its lock by then.
+    """
+    query = text(
+        "SELECT count(*) FROM pg_stat_activity "
+        "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    )
+    async with engine.connect() as connection:
+        for _ in range(500):
+            if await connection.scalar(query) >= count:
+                return
+            await asyncio.sleep(0.01)
+    raise AssertionError(f"Expected {count} connection(s) waiting for a lock")
 
 
 @pytest.fixture

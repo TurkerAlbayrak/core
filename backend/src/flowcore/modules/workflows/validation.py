@@ -13,7 +13,6 @@ Rules (docs/implementation_plan.md §6):
 - ``{{ $node.<id> }}`` expressions refer only to ancestor nodes
 """
 
-import re
 from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -21,12 +20,10 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from flowcore.modules.expressions import ExpressionError, find_templates, node_references, parse
 from flowcore.modules.nodes.base import NodeCategory, ValidationIssue
 from flowcore.modules.nodes.registry import NodeClass, NodeRegistry
 from flowcore.modules.workflows.definition import EdgeSpec, WorkflowDefinition
-
-_EXPRESSION = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
-_NODE_REFERENCE = re.compile(r"\$node\.([A-Za-z_][A-Za-z0-9_]*)")
 
 type Path = tuple[str | int, ...]
 
@@ -277,33 +274,25 @@ class _Checker:
         ancestors = self.ancestors()
         for node_id, i in self.index.items():
             config = self.definition.nodes[i].config
-            for sub_path, text in _strings(config, ("nodes", i, "config")):
-                for expression in _EXPRESSION.findall(text):
-                    for referenced in _NODE_REFERENCE.findall(expression):
-                        if referenced not in self.index:
-                            self.add(
-                                "expression.unknown_node",
-                                f"Expression refers to unknown node {referenced!r}",
-                                sub_path,
-                                node_id,
-                            )
-                        elif referenced not in ancestors[node_id]:
-                            self.add(
-                                "expression.not_ancestor",
-                                f"Expression refers to {referenced!r}, which does not run "
-                                f"before {node_id!r}",
-                                sub_path,
-                                node_id,
-                            )
-
-
-def _strings(value: Any, path: Path) -> Iterator[tuple[Path, str]]:
-    """Every string inside ``value`` with its path."""
-    if isinstance(value, str):
-        yield path, value
-    elif isinstance(value, dict):
-        for key, child in value.items():
-            yield from _strings(child, (*path, key))
-    elif isinstance(value, list):
-        for index, child in enumerate(value):
-            yield from _strings(child, (*path, index))
+            for sub_path, source in find_templates(config, ("nodes", i, "config")):
+                try:
+                    referenced_ids = node_references(parse(source))
+                except ExpressionError as exc:
+                    self.add("expression.invalid", str(exc), sub_path, node_id)
+                    continue
+                for referenced in sorted(referenced_ids):
+                    if referenced not in self.index:
+                        self.add(
+                            "expression.unknown_node",
+                            f"Expression refers to unknown node {referenced!r}",
+                            sub_path,
+                            node_id,
+                        )
+                    elif referenced not in ancestors[node_id]:
+                        self.add(
+                            "expression.not_ancestor",
+                            f"Expression refers to {referenced!r}, which does not run "
+                            f"before {node_id!r}",
+                            sub_path,
+                            node_id,
+                        )

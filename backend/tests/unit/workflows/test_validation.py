@@ -325,6 +325,24 @@ def test_expressions_may_only_refer_to_ancestors() -> None:
     ]
 
 
+def test_expression_syntax_is_checked_on_save() -> None:
+    result = check(
+        [
+            trigger(),
+            transform("a", set={"x": "id={{ $node.start.output.id + 1 }}"}),
+            transform("b", set={"y": "{{ eval('1') }}", "z": "{{ len($node.a.items) > 0 }}"}),
+        ],
+        [edge("start", "a"), edge("a", "b")],
+    )
+
+    assert [(i.code, i.node_id, i.path) for i in result.issues] == [
+        ("expression.invalid", "a", ("nodes", 1, "config", "set", "x")),
+        ("expression.invalid", "b", ("nodes", 2, "config", "set", "y")),
+    ]
+    assert "Unexpected character '+'" in result.issues[0].message
+    assert "unknown function 'eval'" in result.issues[1].message
+
+
 def test_cycle_skips_reachability_and_expression_checks() -> None:
     result = check(
         [trigger(), transform("a", set={"x": "{{ $node.b.y }}"}), transform("b")],

@@ -341,6 +341,7 @@ Invoke-RestMethod "$wsUrl/workflows" -Method Post -Headers $auth -ContentType "a
 |---|---|
 | DAG | Sürüm önce doğrulanır, sonra derlenir: node'lar, port bazlı gelen/giden kenarlar, tek trigger, Kahn ile topolojik sıra (eşitlikte tanımdaki sıra) ve geçişli ata kümeleri. Sürümler değişmez olduğundan derlenmiş DAG checksum anahtarlı LRU önbellekte tutulur |
 | Durumlar | Execution: `pending → running ⇄ waiting → succeeded / failed / cancelled`. Node run: `pending → queued → running → succeeded / failed / waiting`, `pending → skipped`, iptalde `cancelled`. Geçiş tablosu tek yerde (`executions/state.py`); geçersiz geçiş **409** `execution.illegal_transition`. `started_at` ilk `running`'de, `finished_at` terminal durumda yazılır |
+| Veri sözleşmesi | Node'lar item (JSON nesnesi) listesi alır, port bazında item listesi döndürür; sonuç `{"ports": {...}, "metadata": {...}}` olarak saklanır. Node, aktif gelen kenarlarının (kaynağı başarılı ve kenarın portunda item olan) item'larını kenar sırasıyla alır; If'in seçilmeyen kolu boş kalır. Trigger execution input'unu tek item olarak alır. Config'teki expression'lar yalnızca ata node'ların sonuçlarıyla çözülür: `$node.<id>.output` (ilk item), `.items`, `.ports.<port>`, `.metadata`; atlanan ata `null` okunur. Çözülmüş config ve item'lar node run'ın input'u olarak saklanır |
 
 ---
 

@@ -1,11 +1,13 @@
 """API key lifecycle and authentication with X-API-Key."""
 
+import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx2 import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from flowcore.core.security import hash_secret
@@ -59,6 +61,36 @@ async def test_create_returns_the_key_once_and_stores_only_its_hash(
     assert stored is not None
     assert stored.key_hash == hash_secret(raw_key)
     assert raw_key not in stored.key_hash
+    assert len(data["prefix"]) == 16  # 64 random bits
+
+
+@pytest.mark.parametrize(
+    ("collisions", "status"), [(1, 201), (3, 500)], ids=["retried", "gives-up"]
+)
+async def test_create_retries_a_prefix_that_is_already_taken(
+    api_client: AsyncClient,
+    session: AsyncSession,
+    workspace: Workspace,
+    owner_headers: dict[str, str],
+    keys_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    collisions: int,
+    status: int,
+) -> None:
+    taken = "a" * 16
+    await make_api_key(session, workspace, prefix=taken)
+    prefixes = iter([taken] * collisions + ["b" * 16])
+    monkeypatch.setattr(secrets, "token_hex", lambda _: next(prefixes))
+
+    if status == 500:
+        # Three collisions in a row cannot happen by chance with 64-bit prefixes.
+        with pytest.raises(IntegrityError):
+            await api_client.post(keys_url, json={"name": "CI"}, headers=owner_headers)
+        return
+    response = await api_client.post(keys_url, json={"name": "CI"}, headers=owner_headers)
+
+    assert response.status_code == status
+    assert response.json()["data"]["prefix"] == "b" * 16
 
     listed = await api_client.get(keys_url, headers=owner_headers)
     assert "key" not in listed.json()["data"][0]

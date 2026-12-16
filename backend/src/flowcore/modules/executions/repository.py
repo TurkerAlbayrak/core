@@ -1,11 +1,13 @@
-"""Database access for executions."""
+"""Database access for executions. Listing and lookup queries are scoped to a workspace."""
 
 import uuid
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from flowcore.core.pagination import CursorParams, Page, paginate
 from flowcore.modules.executions.models import Execution, NodeRun
+from flowcore.modules.executions.state import ExecutionStatus
 
 
 async def lock_execution(session: AsyncSession, execution_id: uuid.UUID) -> Execution | None:
@@ -42,3 +44,42 @@ async def get_node_run(
         )
     )
     return run
+
+
+async def get_execution(
+    session: AsyncSession, workspace_id: uuid.UUID, execution_id: uuid.UUID
+) -> Execution | None:
+    execution: Execution | None = await session.scalar(
+        select(Execution).where(
+            Execution.workspace_id == workspace_id, Execution.id == execution_id
+        )
+    )
+    return execution
+
+
+async def get_by_idempotency_key(
+    session: AsyncSession, workspace_id: uuid.UUID, key: str
+) -> Execution | None:
+    execution: Execution | None = await session.scalar(
+        select(Execution).where(
+            Execution.workspace_id == workspace_id, Execution.idempotency_key == key
+        )
+    )
+    return execution
+
+
+async def list_executions(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    params: CursorParams,
+    *,
+    workflow_id: uuid.UUID | None = None,
+    status: ExecutionStatus | None = None,
+) -> Page[Execution]:
+    """Newest first."""
+    statement = select(Execution).where(Execution.workspace_id == workspace_id)
+    if workflow_id is not None:
+        statement = statement.where(Execution.workflow_id == workflow_id)
+    if status is not None:
+        statement = statement.where(Execution.status == status)
+    return await paginate(session, statement, key=Execution.id, params=params)

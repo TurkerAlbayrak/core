@@ -141,6 +141,33 @@ async def test_execute_without_a_body_uses_an_empty_payload(
     assert response.json()["data"]["input"] == {}
 
 
+async def test_input_with_a_nul_character_is_a_validation_error(
+    client: AsyncClient, base: str, owner: dict[str, str], workflow_id: str
+) -> None:
+    response = await execute(client, base, workflow_id, owner, json={"input": {"a": "x\u0000"}})
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "request.validation_failed"
+    assert error["details"][0]["loc"] == ["body", "input"]
+    assert "NUL" in error["details"][0]["message"]
+
+
+async def test_nul_in_any_stored_text_is_a_client_error(
+    client: AsyncClient, base: str, owner: dict[str, str]
+) -> None:
+    # Not every field has its own check: the database refuses the value, and the API
+    # turns that into a 422 rather than a 500.
+    response = await client.post(
+        f"{base}/workflows",
+        json={"name": "Orders\u0000", "definition": simple_definition(7)},
+        headers=owner,
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "request.nul_character"
+
+
 async def test_idempotency_key_returns_the_same_execution(
     client: AsyncClient, base: str, owner: dict[str, str], workflow_id: str
 ) -> None:

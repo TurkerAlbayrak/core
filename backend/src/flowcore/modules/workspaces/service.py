@@ -15,7 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 from flowcore.config import Settings
-from flowcore.core.errors import ConflictError, ForbiddenError, NotFoundError, UnauthorizedError
+from flowcore.core.errors import (
+    BadRequestError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    UnauthorizedError,
+)
 from flowcore.core.logging import get_logger
 from flowcore.core.pagination import CursorParams, Page
 from flowcore.core.security import generate_secret, hash_secret, secrets_match
@@ -112,7 +118,14 @@ async def resolve_access(
 
     A workspace the caller cannot see answers 404, not 403, so ids of other tenants'
     workspaces cannot be probed. 403 is only for members whose role lacks the permission.
+    A request carrying both a bearer token and an API key is refused rather than one of
+    them silently winning.
     """
+    if api_key is not None and bearer_token is not None:
+        raise BadRequestError(
+            "Send either a bearer token or an API key, not both",
+            code="auth.ambiguous_credentials",
+        )
     if api_key is not None:
         key = await authenticate_api_key(session, api_key)
         if not allow_api_key:

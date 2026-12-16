@@ -176,11 +176,9 @@ async def create_workspace(
 
 async def list_workspaces(
     session: AsyncSession, user: User, params: CursorParams
-) -> tuple[Page[Workspace], dict[uuid.UUID, WorkspaceRole]]:
+) -> Page[tuple[Workspace, WorkspaceRole]]:
     """The caller's workspaces, newest first, with the caller's role in each."""
-    page = await repository.list_user_workspaces(session, user.id, params)
-    roles = await repository.get_roles(session, user.id, [w.id for w in page.items])
-    return page, roles
+    return await repository.list_user_workspaces(session, user.id, params)
 
 
 async def list_memberships(

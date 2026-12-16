@@ -64,37 +64,52 @@ async def test_create_returns_the_key_once_and_stores_only_its_hash(
     assert raw_key not in stored.key_hash
     assert len(data["prefix"]) == 16  # 64 random bits
 
-
-@pytest.mark.parametrize(
-    ("collisions", "status"), [(1, 201), (3, 500)], ids=["retried", "gives-up"]
-)
-async def test_create_retries_a_prefix_that_is_already_taken(
-    api_client: AsyncClient,
-    session: AsyncSession,
-    workspace: Workspace,
-    owner_headers: dict[str, str],
-    keys_url: str,
-    monkeypatch: pytest.MonkeyPatch,
-    collisions: int,
-    status: int,
-) -> None:
-    taken = "a" * 16
-    await make_api_key(session, workspace, prefix=taken)
-    prefixes = iter([taken] * collisions + ["b" * 16])
-    monkeypatch.setattr(secrets, "token_hex", lambda _: next(prefixes))
-
-    if status == 500:
-        # Three collisions in a row cannot happen by chance with 64-bit prefixes.
-        with pytest.raises(IntegrityError):
-            await api_client.post(keys_url, json={"name": "CI"}, headers=owner_headers)
-        return
-    response = await api_client.post(keys_url, json={"name": "CI"}, headers=owner_headers)
-
-    assert response.status_code == status
-    assert response.json()["data"]["prefix"] == "b" * 16
-
     listed = await api_client.get(keys_url, headers=owner_headers)
     assert "key" not in listed.json()["data"][0]
+
+
+@pytest.fixture
+async def taken_prefix(session: AsyncSession, workspace: Workspace) -> str:
+    taken = "a" * 16
+    await make_api_key(session, workspace, prefix=taken)
+    return taken
+
+
+def draw_prefixes(monkeypatch: pytest.MonkeyPatch, *prefixes: str) -> None:
+    drawn = iter(prefixes)
+    monkeypatch.setattr(secrets, "token_hex", lambda _: next(drawn))
+
+
+async def test_create_retries_a_prefix_that_is_already_taken(
+    api_client: AsyncClient,
+    owner_headers: dict[str, str],
+    keys_url: str,
+    taken_prefix: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    draw_prefixes(monkeypatch, taken_prefix, "b" * 16)
+
+    response = await api_client.post(keys_url, json={"name": "CI"}, headers=owner_headers)
+
+    assert response.status_code == 201
+    assert response.json()["data"]["prefix"] == "b" * 16
+
+
+async def test_create_gives_up_after_three_taken_prefixes(
+    session: AsyncSession,
+    owner: User,
+    workspace: Workspace,
+    taken_prefix: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Three collisions in a row cannot happen by chance with 64-bit prefixes.
+    draw_prefixes(monkeypatch, taken_prefix, taken_prefix, taken_prefix, "b" * 16)
+    access = service.Access(workspace=workspace, role=WorkspaceRole.OWNER, user=owner)
+
+    with pytest.raises(IntegrityError):
+        await service.create_api_key(
+            session, access, name="CI", role=WorkspaceRole.EDITOR, expires_at=None
+        )
 
 
 async def test_created_key_authenticates(

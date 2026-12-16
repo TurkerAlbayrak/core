@@ -1,0 +1,250 @@
+"""Execution endpoints, end to end: requests commit and the engine runs in the test loop."""
+
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+from httpx2 import ASGITransport, AsyncClient
+
+from flowcore.config import Environment, Settings
+from flowcore.core.deps import get_session
+from flowcore.core.security import create_access_token
+from flowcore.main import create_app
+from flowcore.models import User, Workspace, WorkspaceRole
+from flowcore.modules.executions.dispatcher import InProcessDispatcher
+from flowcore.modules.executions.orchestrator import Orchestrator
+from flowcore.modules.executions.router import get_dispatcher
+from flowcore.modules.nodes.registry import get_registry
+from tests.engine import Sessions
+from tests.factories import make_member, make_user, make_workspace
+from tests.workflow_definitions import simple_definition
+
+pytestmark = pytest.mark.integration
+
+SETTINGS = Settings(_env_file=None, environment=Environment.TEST)
+
+
+def headers_for(user: User) -> dict[str, str]:
+    token, _ = create_access_token(
+        user.id,
+        secret=SETTINGS.jwt_secret.get_secret_value(),
+        ttl_seconds=SETTINGS.access_token_ttl_seconds,
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+async def dispatcher(committing_sessions: Sessions) -> AsyncIterator[InProcessDispatcher]:
+    dispatcher = InProcessDispatcher(Orchestrator(committing_sessions, get_registry()))
+    yield dispatcher
+    await dispatcher.aclose()
+
+
+@pytest.fixture
+async def client(
+    committing_sessions: Sessions, dispatcher: InProcessDispatcher
+) -> AsyncIterator[AsyncClient]:
+    app = create_app(SETTINGS)
+
+    async def session() -> AsyncIterator[Any]:
+        async with committing_sessions() as s:
+            yield s
+
+    app.dependency_overrides[get_session] = session
+    app.dependency_overrides[get_dispatcher] = lambda: dispatcher
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as http:
+        yield http
+
+
+@pytest.fixture
+async def people(committing_sessions: Sessions) -> tuple[Workspace, User, User]:
+    """A workspace with an owner and a viewer."""
+    async with committing_sessions() as session, session.begin():
+        owner = await make_user(session)
+        workspace = await make_workspace(session, owner=owner)
+        viewer = await make_member(session, workspace, WorkspaceRole.VIEWER)
+    return workspace, owner, viewer
+
+
+@pytest.fixture
+def base(people: tuple[Workspace, User, User]) -> str:
+    return f"/api/v1/workspaces/{people[0].id}"
+
+
+@pytest.fixture
+def owner(people: tuple[Workspace, User, User]) -> dict[str, str]:
+    return headers_for(people[1])
+
+
+@pytest.fixture
+def viewer(people: tuple[Workspace, User, User]) -> dict[str, str]:
+    return headers_for(people[2])
+
+
+@pytest.fixture
+async def workflow_id(client: AsyncClient, base: str, owner: dict[str, str]) -> str:
+    response = await client.post(
+        f"{base}/workflows",
+        json={"name": "Orders", "definition": simple_definition(7)},
+        headers=owner,
+    )
+    assert response.status_code == 201, response.text
+    workflow_id: str = response.json()["data"]["id"]
+    return workflow_id
+
+
+async def execute(
+    client: AsyncClient, base: str, workflow_id: str, headers: dict[str, str], **kwargs: Any
+) -> Any:
+    return await client.post(f"{base}/workflows/{workflow_id}/execute", headers=headers, **kwargs)
+
+
+async def test_execute_runs_the_workflow_in_the_background(
+    client: AsyncClient,
+    dispatcher: InProcessDispatcher,
+    base: str,
+    owner: dict[str, str],
+    workflow_id: str,
+    people: tuple[Workspace, User, User],
+) -> None:
+    response = await execute(client, base, workflow_id, owner, json={"input": {"order": 1}})
+    assert response.status_code == 202, response.text
+    started = response.json()["data"]
+    assert started["status"] == "pending"
+    assert started["trigger_type"] == "manual"
+    assert started["created_by"] == str(people[1].id)
+
+    await dispatcher.drain()
+    execution = (await client.get(f"{base}/executions/{started['id']}", headers=owner)).json()
+    assert execution["data"]["status"] == "succeeded"
+    assert execution["data"]["finished_at"] is not None
+
+    nodes = (await client.get(f"{base}/executions/{started['id']}/nodes", headers=owner)).json()
+    assert [(n["node_id"], n["status"]) for n in nodes["data"]] == [
+        ("start", "succeeded"),
+        ("shape", "succeeded"),
+    ]
+    assert "output" not in nodes["data"][0]
+
+    shape = await client.get(f"{base}/executions/{started['id']}/nodes/shape", headers=owner)
+    (attempt,) = shape.json()["data"]
+    assert attempt["input"]["items"] == [{"order": 1}]
+    assert attempt["output"]["ports"]["main"] == [{"order": 1, "x": 7}]
+
+
+async def test_execute_without_a_body_uses_an_empty_payload(
+    client: AsyncClient, base: str, owner: dict[str, str], workflow_id: str
+) -> None:
+    response = await execute(client, base, workflow_id, owner)
+    assert response.status_code == 202
+    assert response.json()["data"]["input"] == {}
+
+
+async def test_idempotency_key_returns_the_same_execution(
+    client: AsyncClient, base: str, owner: dict[str, str], workflow_id: str
+) -> None:
+    keyed = owner | {"Idempotency-Key": "order-1042"}
+    first = await execute(client, base, workflow_id, keyed, json={"input": {"id": 1}})
+    again = await execute(client, base, workflow_id, keyed, json={"input": {"id": 1}})
+    other = await execute(client, base, workflow_id, keyed, json={"input": {"id": 2}})
+
+    assert (first.status_code, again.status_code) == (202, 200)
+    assert again.json()["data"]["id"] == first.json()["data"]["id"]
+    assert other.status_code == 409
+    assert other.json()["error"]["code"] == "conflict.idempotency"
+    listed = (await client.get(f"{base}/executions", headers=owner)).json()["data"]
+    assert len(listed) == 1
+
+
+async def test_list_filters_by_workflow_and_status(
+    client: AsyncClient,
+    dispatcher: InProcessDispatcher,
+    base: str,
+    owner: dict[str, str],
+    workflow_id: str,
+) -> None:
+    first = (await execute(client, base, workflow_id, owner)).json()["data"]["id"]
+    second = (await execute(client, base, workflow_id, owner)).json()["data"]["id"]
+    await dispatcher.drain()
+
+    url = f"{base}/executions"
+    newest_first = (await client.get(url, headers=owner)).json()["data"]
+    assert [e["id"] for e in newest_first] == [second, first]
+    page = (await client.get(url, params={"limit": 1}, headers=owner)).json()
+    assert page["meta"]["next_cursor"] is not None
+    by_workflow = await client.get(url, params={"workflow_id": workflow_id}, headers=owner)
+    assert len(by_workflow.json()["data"]) == 2
+    failed = await client.get(url, params={"status": "failed"}, headers=owner)
+    assert failed.json()["data"] == []
+
+
+async def test_viewer_can_read_but_not_run_or_cancel(
+    client: AsyncClient,
+    base: str,
+    owner: dict[str, str],
+    viewer: dict[str, str],
+    workflow_id: str,
+) -> None:
+    execution_id = (await execute(client, base, workflow_id, owner)).json()["data"]["id"]
+
+    assert (await execute(client, base, workflow_id, viewer)).status_code == 403
+    cancel = await client.post(f"{base}/executions/{execution_id}/cancel", headers=viewer)
+    assert cancel.status_code == 403
+    read = await client.get(f"{base}/executions/{execution_id}", headers=viewer)
+    assert read.status_code == 200
+
+
+async def test_cancel_a_pending_execution_then_a_finished_one(
+    client: AsyncClient,
+    dispatcher: InProcessDispatcher,
+    base: str,
+    owner: dict[str, str],
+    workflow_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(dispatcher, "submit", lambda execution_id: None)  # hold it pending
+    execution_id = (await execute(client, base, workflow_id, owner)).json()["data"]["id"]
+
+    url = f"{base}/executions/{execution_id}/cancel"
+    cancelled = await client.post(url, headers=owner)
+    assert cancelled.status_code == 200
+    assert cancelled.json()["data"]["status"] == "cancelled"
+    again = await client.post(url, headers=owner)
+    assert again.status_code == 409
+    assert again.json()["error"]["code"] == "execution.finished"
+
+
+async def test_executions_of_another_workspace_are_not_found(
+    client: AsyncClient,
+    committing_sessions: Sessions,
+    base: str,
+    owner: dict[str, str],
+    workflow_id: str,
+) -> None:
+    execution_id = (await execute(client, base, workflow_id, owner)).json()["data"]["id"]
+    async with committing_sessions() as session, session.begin():
+        stranger = await make_user(session)
+        elsewhere = await make_workspace(session, owner=stranger)
+    other = f"/api/v1/workspaces/{elsewhere.id}/executions/{execution_id}"
+
+    response = await client.get(other, headers=headers_for(stranger))
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "execution.not_found"
+    nodes = await client.get(f"{other}/nodes", headers=headers_for(stranger))
+    assert nodes.status_code == 404
+
+
+async def test_unknown_node_is_not_found(
+    client: AsyncClient,
+    dispatcher: InProcessDispatcher,
+    base: str,
+    owner: dict[str, str],
+    workflow_id: str,
+) -> None:
+    execution_id = (await execute(client, base, workflow_id, owner)).json()["data"]["id"]
+    await dispatcher.drain()
+
+    response = await client.get(f"{base}/executions/{execution_id}/nodes/nope", headers=owner)
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "node_run.not_found"

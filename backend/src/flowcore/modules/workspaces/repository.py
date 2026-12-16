@@ -30,7 +30,11 @@ async def slug_exists(session: AsyncSession, slug: str) -> bool:
 async def get_membership(
     session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID
 ) -> WorkspaceMember | None:
-    """The membership of a user in a live workspace."""
+    """The membership of a user in a live workspace, as last committed.
+
+    ``populate_existing`` overwrites a copy already loaded in the session, so a role
+    read again under a lock is the current one.
+    """
     return await session.scalar(
         select(WorkspaceMember)
         .join(Workspace, Workspace.id == WorkspaceMember.workspace_id)
@@ -39,6 +43,7 @@ async def get_membership(
             WorkspaceMember.user_id == user_id,
             Workspace.deleted_at.is_(None),
         )
+        .execution_options(populate_existing=True)
     )
 
 
@@ -84,6 +89,17 @@ async def list_members(
     return await paginate(session, statement, key=WorkspaceMember.user_id, params=params)
 
 
+async def lock_workspace(session: AsyncSession, workspace_id: uuid.UUID) -> None:
+    """Lock the workspace row until the transaction ends.
+
+    Membership changes take this lock first, so changes in one workspace run one at a
+    time and never wait for each other's member rows in opposite orders.
+    """
+    await session.execute(
+        select(Workspace.id).where(Workspace.id == workspace_id).with_for_update()
+    )
+
+
 async def get_member_for_update(
     session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID
 ) -> WorkspaceMember | None:
@@ -91,18 +107,17 @@ async def get_member_for_update(
         select(WorkspaceMember)
         .where(WorkspaceMember.workspace_id == workspace_id, WorkspaceMember.user_id == user_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
 
 
-async def lock_owner_ids(session: AsyncSession, workspace_id: uuid.UUID) -> list[uuid.UUID]:
-    """Lock the owner rows, so concurrent demotions cannot leave a workspace ownerless."""
+async def get_owner_ids(session: AsyncSession, workspace_id: uuid.UUID) -> list[uuid.UUID]:
+    """Owners as last committed; call it under ``lock_workspace`` to rely on the answer."""
     rows = await session.scalars(
-        select(WorkspaceMember.user_id)
-        .where(
+        select(WorkspaceMember.user_id).where(
             WorkspaceMember.workspace_id == workspace_id,
             WorkspaceMember.role == WorkspaceRole.OWNER,
         )
-        .with_for_update()
     )
     return list(rows.all())
 

@@ -11,7 +11,7 @@ from datetime import datetime
 from sqlalchemy import Select, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from flowcore.core.pagination import CursorParams, Page, paginate
+from flowcore.core.pagination import CursorParams, Page, paginate, paginate_rows
 from flowcore.modules.workspaces.models import ApiKey, Workspace, WorkspaceMember, WorkspaceRole
 
 
@@ -50,13 +50,14 @@ async def get_membership(
 
 async def list_user_workspaces(
     session: AsyncSession, user_id: uuid.UUID, params: CursorParams
-) -> Page[Workspace]:
-    statement = _live_workspaces().where(
-        exists().where(
-            WorkspaceMember.workspace_id == Workspace.id, WorkspaceMember.user_id == user_id
-        )
+) -> Page[tuple[Workspace, WorkspaceRole]]:
+    """The user's live workspaces with the user's role in each, in one query."""
+    statement = (
+        select(Workspace, WorkspaceMember.role)
+        .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
+        .where(WorkspaceMember.user_id == user_id, Workspace.deleted_at.is_(None))
     )
-    return await paginate(session, statement, key=Workspace.id, params=params)
+    return await paginate_rows(session, statement, key=Workspace.id, params=params)
 
 
 async def list_user_memberships(
@@ -69,17 +70,6 @@ async def list_user_memberships(
         .order_by(Workspace.id)
     )
     return [(workspace, role) for workspace, role in rows]
-
-
-async def get_roles(
-    session: AsyncSession, user_id: uuid.UUID, workspace_ids: list[uuid.UUID]
-) -> dict[uuid.UUID, WorkspaceRole]:
-    rows = await session.execute(
-        select(WorkspaceMember.workspace_id, WorkspaceMember.role).where(
-            WorkspaceMember.user_id == user_id, WorkspaceMember.workspace_id.in_(workspace_ids)
-        )
-    )
-    return dict(rows.all())
 
 
 async def list_members(

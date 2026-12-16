@@ -79,11 +79,11 @@ async def me(user: CurrentUser, session: SessionDep) -> Envelope[MeOut]:
 async def list_workspaces(
     user: CurrentUser, session: SessionDep, page: CursorDep
 ) -> Envelope[list[MembershipOut]]:
-    result, roles = await service.list_workspaces(session, user, page)
+    result = await service.list_workspaces(session, user, page)
     return Envelope(
         data=[
-            MembershipOut(workspace=WorkspaceOut.model_validate(w), role=roles[w.id])
-            for w in result.items
+            MembershipOut(workspace=WorkspaceOut.model_validate(w), role=role)
+            for w, role in result.items
         ],
         meta=Meta(next_cursor=result.next_cursor),
     )

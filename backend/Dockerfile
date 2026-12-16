@@ -24,6 +24,9 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1
 USER flowcore
 WORKDIR /app
+# Migrations ship in the image; compose runs them in a one-shot service before the API.
+COPY alembic.ini ./
+COPY alembic ./alembic
 EXPOSE 8000
 
 # One image for every process; compose selects api, worker or scheduler via command.

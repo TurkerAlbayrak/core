@@ -10,7 +10,7 @@
 
 ```powershell
 Copy-Item .env.example .env
-docker compose up -d --build --wait     # PostgreSQL, Redis, API
+docker compose up -d --build --wait     # PostgreSQL, Redis, migration, API
 Invoke-RestMethod http://localhost:8000/ready
 
 cd backend
@@ -40,7 +40,24 @@ uv run pytest -m "not integration"     # servis gerektirmeyen testler
 uv run pytest --cov                     # tümü; compose açık olmalı
 ```
 
-`integration` işaretli testler gerçek PostgreSQL ve Redis'e bağlanır.
+`integration` işaretli testler gerçek PostgreSQL ve Redis'e bağlanır. Test oturumu başında
+`flowcore_test` veritabanı sıfırdan oluşturulup migration'larla kurulur; her test kendi
+transaction'ında çalışır ve sonunda geri alınır.
+
+## Veritabanı migration'ları
+
+Şema yalnızca Alembic migration'larıyla değişir. `backend/` içinde:
+
+```powershell
+uv run alembic upgrade head                         # bekleyen migration'ları uygula
+uv run alembic revision --autogenerate -m "add x"   # modelden migration taslağı üret
+uv run alembic downgrade -1                         # son migration'ı geri al
+uv run alembic check                                # model ile şema farkı var mı
+```
+
+Üretilen dosyayı mutlaka gözden geçirin: autogenerate trigger, extension ve veri
+dönüşümlerini görmez. Model değişip migration eklenmezse `test_models_match_migrations`
+testi başarısız olur.
 
 ## Branch ve commit
 

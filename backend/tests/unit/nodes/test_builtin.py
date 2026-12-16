@@ -208,6 +208,20 @@ async def test_transform_path_conflicts_are_user_errors() -> None:
     assert caught.value.kind is ErrorKind.USER
 
 
+@pytest.mark.parametrize("path", ["orders.0.id", "orders.0", "0"])
+def test_transform_keep_cannot_index_into_a_list(path: str) -> None:
+    with pytest.raises(ValidationError, match="keep the whole list"):
+        transform(keep=[path])
+
+
+async def test_transform_keep_keeps_a_whole_list_as_a_list() -> None:
+    node = transform(keep=["orders"])
+
+    result = await node.execute(CTX, [{"orders": [{"id": 7, "x": 1}], "other": 1}])
+
+    assert result.outputs == {"main": [{"orders": [{"id": 7, "x": 1}]}]}
+
+
 def test_transform_without_operations_is_reported() -> None:
     assert [i.code for i in transform().validate()] == ["config.empty"]
     assert transform(keep=[]).validate() == []

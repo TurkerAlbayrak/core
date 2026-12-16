@@ -6,7 +6,7 @@ Operations run in a fixed order: ``rename`` → ``set`` → ``remove`` → ``kee
 from copy import deepcopy
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from flowcore.modules.nodes.base import (
     ErrorKind,
@@ -34,8 +34,25 @@ class TransformConfig(BaseModel):
     set: dict[FieldPath, Any] = Field(default_factory=dict, description="Path → value")
     remove: list[FieldPath] = Field(default_factory=list)
     keep: list[FieldPath] | None = Field(
-        default=None, description="If given, only these paths are kept (after the other steps)"
+        default=None,
+        description=(
+            "If given, only these paths are kept (after the other steps). A path cannot "
+            "go into a list: keep the whole list instead."
+        ),
     )
+
+    @field_validator("keep")
+    @classmethod
+    def _keep_stays_out_of_lists(cls, keep: list[str] | None) -> list[str] | None:
+        # The kept result is built from empty objects, so "orders.0.id" would turn the
+        # list into {"orders": {"0": {"id": ...}}}. Which other elements to keep, and
+        # where, has no single sensible answer, so such paths are refused.
+        for path in keep or []:
+            if any(segment.isdigit() for segment in path.split(".")):
+                raise ValueError(
+                    f"keep path {path!r} indexes into a list; keep the whole list instead"
+                )
+        return keep
 
 
 class TransformNode(Node[TransformConfig]):

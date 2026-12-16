@@ -325,6 +325,31 @@ def test_expressions_may_only_refer_to_ancestors() -> None:
     ]
 
 
+def test_expressions_may_only_use_known_variables() -> None:
+    result = check(
+        [
+            trigger(),
+            transform(
+                "a",
+                set={
+                    "typo": "{{ $inptu.item }}",
+                    "known": "{{ $input.x }}-{{ $execution.id }}-{{ $node.start.output }}",
+                    "nested": "{{ upper($secrets.key) == $input.x }}",
+                },
+            ),
+        ],
+        [edge("start", "a")],
+    )
+
+    assert [(i.code, i.node_id, i.path) for i in result.issues] == [
+        ("expression.unknown_variable", "a", ("nodes", 1, "config", "set", "typo")),
+        ("expression.unknown_variable", "a", ("nodes", 1, "config", "set", "nested")),
+    ]
+    assert result.issues[0].message == (
+        "Unknown variable $inptu (available: $execution, $input, $node)"
+    )
+
+
 def test_expression_syntax_is_checked_on_save() -> None:
     result = check(
         [

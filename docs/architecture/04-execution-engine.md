@@ -155,10 +155,10 @@ Node'lar arası veri birimi **item listesidir**:
 | `{{ $input.items[0].json.total }}` | Node'un kendi input'u |
 | `{{ $node.fetch.output.main[0].json.status }}` | Ata node çıktısı |
 | `{{ $execution.id }}`, `{{ $execution.input.order_id }}` | Execution bağlamı |
-| `{{ $env.REGION }}` | Workspace değişkeni (secret değil) |
+| `{{ $env.REGION }}` | Workspace değişkeni (secret değil). Workspace değişkenleri gelene kadar kayıtta reddedilir |
 
 - Ayrıştırıcı kendi küçük gramerimizdir (yol erişimi + karşılaştırma + `and/or/not`); `eval` / Jinja kullanılmaz.
-- Yalnızca atalara referans verilebilir; derleme sırasında doğrulanır.
+- Yalnızca atalara referans verilebilir ve yalnızca motorun sağladığı değişkenler (`$node`, `$input`, `$execution`) kullanılabilir; ikisi de kayıtta doğrulanır (`expression.not_ancestor`, `expression.unknown_variable`).
 - Worker, node'u çalıştırmadan önce config'deki expression'ları çözer ve **çözülmüş input'u** `node_runs.input`'a yazar → replay ve diff için deterministik kayıt.
 
 ## 6. İptal

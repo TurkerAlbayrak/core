@@ -276,16 +276,32 @@ def parse(source: str) -> Expr:
     return _Parser(source).parse()
 
 
+def paths(expr: Expr) -> Iterator[Path]:
+    """Every variable path an expression reads."""
+    match expr:
+        case Path():
+            yield expr
+        case Compare(left=left, right=right):
+            yield from paths(left)
+            yield from paths(right)
+        case BoolOp(operands=operands) | Call(args=operands):
+            for operand in operands:
+                yield from paths(operand)
+        case Not(operand=operand):
+            yield from paths(operand)
+        case _:
+            pass
+
+
 def node_references(expr: Expr) -> set[str]:
     """Ids of the nodes an expression reads through ``$node.<id>``."""
-    match expr:
-        case Path(root="node", segments=(str(node_id), *_)):
-            return {node_id}
-        case Compare(left=left, right=right):
-            return node_references(left) | node_references(right)
-        case BoolOp(operands=operands) | Call(args=operands):
-            return set().union(*(node_references(e) for e in operands))
-        case Not(operand=operand):
-            return node_references(operand)
-        case _:
-            return set()
+    return {
+        path.segments[0]
+        for path in paths(expr)
+        if path.root == "node" and path.segments and isinstance(path.segments[0], str)
+    }
+
+
+def variables(expr: Expr) -> set[str]:
+    """Names of the ``$`` variables an expression reads, without the ``$``."""
+    return {path.root for path in paths(expr)}

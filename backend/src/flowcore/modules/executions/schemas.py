@@ -4,8 +4,9 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from flowcore.modules.executions.data import contains_nul
 from flowcore.modules.executions.models import TriggerType
 from flowcore.modules.executions.state import ExecutionStatus, NodeRunStatus
 
@@ -14,6 +15,14 @@ class ExecuteRequest(BaseModel):
     input: dict[str, Any] = Field(
         default_factory=dict, description="Payload; the trigger receives it as its only item"
     )
+
+    @field_validator("input")
+    @classmethod
+    def _storable(cls, value: dict[str, Any]) -> dict[str, Any]:
+        # Valid JSON, but PostgreSQL jsonb refuses it: without this check, a 500.
+        if contains_nul(value):
+            raise ValueError("Input must not contain NUL characters (\\u0000)")
+        return value
 
 
 class ExecutionOut(BaseModel):

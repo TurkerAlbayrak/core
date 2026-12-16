@@ -20,7 +20,14 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from flowcore.modules.expressions import ExpressionError, find_templates, node_references, parse
+from flowcore.modules.expressions import (
+    VARIABLES,
+    ExpressionError,
+    find_templates,
+    node_references,
+    parse,
+    variables,
+)
 from flowcore.modules.nodes.base import NodeCategory, ValidationIssue
 from flowcore.modules.nodes.registry import NodeClass, NodeRegistry
 from flowcore.modules.workflows.definition import EdgeSpec, WorkflowDefinition
@@ -276,10 +283,19 @@ class _Checker:
             config = self.definition.nodes[i].config
             for sub_path, source in find_templates(config, ("nodes", i, "config")):
                 try:
-                    referenced_ids = node_references(parse(source))
+                    expression = parse(source)
                 except ExpressionError as exc:
                     self.add("expression.invalid", str(exc), sub_path, node_id)
                     continue
+                for name in sorted(variables(expression) - VARIABLES):
+                    self.add(
+                        "expression.unknown_variable",
+                        f"Unknown variable ${name} (available: "
+                        f"{', '.join('$' + v for v in sorted(VARIABLES))})",
+                        sub_path,
+                        node_id,
+                    )
+                referenced_ids = node_references(expression)
                 for referenced in sorted(referenced_ids):
                     if referenced not in self.index:
                         self.add(

@@ -12,9 +12,18 @@ from flowcore.modules.expressions.evaluator import (
     render,
     render_string,
 )
-from flowcore.modules.expressions.parser import ExpressionError, node_references, parse
+from flowcore.modules.expressions.parser import (
+    ExpressionError,
+    node_references,
+    parse,
+    variables,
+)
+
+# The variables the engine puts in scope when it resolves a node's config.
+VARIABLES = frozenset({"node", "input", "execution"})
 
 __all__ = [
+    "VARIABLES",
     "ExpressionError",
     "Scope",
     "evaluate",
@@ -23,4 +32,5 @@ __all__ = [
     "parse",
     "render",
     "render_string",
+    "variables",
 ]

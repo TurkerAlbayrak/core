@@ -1,6 +1,6 @@
 import pytest
 
-from flowcore.modules.expressions import ExpressionError, node_references, parse
+from flowcore.modules.expressions import ExpressionError, node_references, parse, variables
 from flowcore.modules.expressions.parser import (
     MAX_DEPTH,
     MAX_LENGTH,
@@ -96,3 +96,10 @@ def test_node_references() -> None:
     assert node_references(expr) == {"a", "b", "c"}
     assert node_references(parse("$node")) == set()
     assert node_references(parse("$node[0]")) == set()
+
+
+def test_variables() -> None:
+    expr = parse("$node.a == len($inptu.items) or not ($execution.id and $node.b) or 1")
+
+    assert variables(expr) == {"node", "inptu", "execution"}
+    assert variables(parse("'$input' == 1")) == set()

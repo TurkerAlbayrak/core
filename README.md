@@ -333,7 +333,8 @@ Invoke-RestMethod "$wsUrl/workflows" -Method Post -Headers $auth -ContentType "a
 | Expression'lar | Config içindeki `{{ … }}` kısıtlı bir dilde yazılır (ADR-0008): `$node.<id>.output.<alan>`, `$input.items[0]`, `$execution.id`, literal'ler, `== != < <= > >=`, `and / or / not`, `len lower upper now`. `eval`, aritmetik, attribute erişimi yok. Tek bir `{{ }}` olan metin değerin tipini korur, karışık metinde değerler yazıya çevrilir; olmayan yol `null` döner |
 | Sürümler | Her geçerli kayıt değişmez bir `workflow_version` olur (`number`, `parent_version_id`, SHA-256 `checksum`); aynı tanım tekrar kaydedilirse yeni sürüm açılmaz. `base_version_id` eski kalmışsa **409** |
 | Silme | Soft delete; sürümler saklanır |
-| Bilinen eksikler | HTTP node iç ağ adreslerini engellemiyor (SSRF, Gün 21) ve item başına değil çalıştırma başına bir istek atıyor |
+| HTTP güvenliği (SSRF) | HTTP node yalnızca genel internet adreslerine gider: loopback, özel ağ, link-local (metadata servisi `169.254.169.254` dahil), IPv6 karşılıkları ve IPv4-mapped adresler reddedilir. Kontrol host adının çözüldüğü IP'lere yapılır ve bağlantı kontrol edilen IP'ye kurulur (DNS rebinding); `Host` başlığı ve TLS adı korunur. Redirect izlenmez, ortamdaki proxy ayarı kullanılmaz. Yerel geliştirmede `FLOWCORE_HTTP_NODE_ALLOWED_NETWORKS='["127.0.0.1/32"]'` ile seçilen ağlar açılır |
+| Bilinen eksikler | HTTP node item başına değil çalıştırma başına bir istek atıyor |
 
 ### Çalıştırma
 

@@ -1,12 +1,13 @@
+import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from typing import Any
 
 import httpx2
 import pytest
 from pydantic import ValidationError
 
-from flowcore.modules.nodes.base import ErrorKind, NodeContext, NodeError
+from flowcore.modules.nodes.base import ErrorKind, NodeContext, NodeError, NodeTimeoutError
 from flowcore.modules.nodes.builtin.integration.http_request import (
     HttpRequestConfig,
     HttpRequestNode,
@@ -14,7 +15,10 @@ from flowcore.modules.nodes.builtin.integration.http_request import (
 )
 
 CTX = NodeContext(node_id="fetch")
-Handler = Callable[[httpx2.Request], httpx2.Response]
+Handler = (
+    Callable[[httpx2.Request], httpx2.Response]
+    | Callable[[httpx2.Request], Coroutine[None, None, httpx2.Response]]
+)
 
 
 def node(handler: Handler, **config: Any) -> HttpRequestNode:
@@ -156,3 +160,29 @@ def test_validate_rejects_a_body_on_get() -> None:
 def test_config_schema(config: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         HttpRequestNode.from_config(config)
+
+
+def test_node_timeout_follows_the_configured_request_timeout() -> None:
+    assert node(lambda _: httpx2.Response(200), timeout_seconds=120).default_timeout() == 125
+    assert node(lambda _: httpx2.Response(200)).default_timeout() == (
+        HttpRequestNode.default_timeout_seconds
+    )
+
+
+async def test_a_request_timeout_above_the_class_default_is_not_cut_short(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Scaled down: a class default of 10 ms stands for 60 s, a request taking 50 ms for
+    # one that a 120 s timeout_seconds allows.
+    monkeypatch.setattr(HttpRequestNode, "default_timeout_seconds", 0.01)
+
+    async def slow(request: httpx2.Request) -> httpx2.Response:
+        await asyncio.sleep(0.05)
+        return httpx2.Response(200, json={"ok": True})
+
+    fetch = node(slow, timeout_seconds=1)
+    result = await fetch.run(CTX, [])
+
+    assert result.outputs["main"][0]["body"] == {"ok": True}
+    with pytest.raises(NodeTimeoutError):  # a node-level limit still wins
+        await fetch.run(CTX, [], timeout_seconds=0.01)

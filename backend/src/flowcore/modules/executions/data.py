@@ -90,7 +90,8 @@ def gather_items(
 ) -> list[Item]:
     """Input items of a node, given the results of the nodes that succeeded so far."""
     if node_id == dag.trigger:
-        return [execution.input]
+        # No payload means no items, so a trigger can fall back to its sample items.
+        return [execution.input] if execution.input else []
     items: list[Item] = []
     for edge in dag.incoming[node_id]:
         source = results.get(edge.source)

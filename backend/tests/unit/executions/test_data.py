@@ -18,7 +18,7 @@ from flowcore.modules.executions.data import (
     prepare_input,
     primary_items,
 )
-from flowcore.modules.nodes.base import ErrorKind, NodeError, NodeResult
+from flowcore.modules.nodes.base import ErrorKind, NodeContext, NodeError, NodeResult
 from flowcore.modules.nodes.builtin import BUILTIN_NODES
 from flowcore.modules.nodes.registry import NodeRegistry
 
@@ -128,6 +128,30 @@ def test_primary_items_and_active_ports() -> None:
 def test_trigger_receives_the_execution_input(dag: CompiledDag) -> None:
     assert gather_items(dag, "start", {}, EXECUTION) == [{"order_id": 7}]
     assert has_active_input(dag, "start", {})
+
+
+@pytest.mark.parametrize(
+    ("payload", "items", "source"),
+    [({}, [{"sample": True}], "sample"), ({"order_id": 7}, [{"order_id": 7}], "payload")],
+)
+async def test_trigger_uses_its_sample_items_without_a_payload(
+    payload: dict[str, Any], items: list[dict[str, Any]], source: str
+) -> None:
+    registry = NodeRegistry()
+    registry.register_all(BUILTIN_NODES)
+    sample = {
+        "id": "start",
+        "type": "trigger.manual",
+        "config": {"sample_items": [{"sample": True}]},
+    }
+    dag = compile_dag({"nodes": [sample], "edges": []}, registry)
+
+    prepared = prepare_input(dag, "start", {}, ExecutionContext(id=uuid.UUID(int=1), input=payload))
+    node = dag.nodes["start"].node_class.from_config(prepared.config)
+    result = await node.execute(NodeContext(node_id="start"), prepared.items)
+
+    assert result.outputs == {"main": items}
+    assert result.metadata == {"source": source}
 
 
 def test_items_follow_the_selected_port(dag: CompiledDag) -> None:

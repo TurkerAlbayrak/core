@@ -8,10 +8,11 @@ import pytest
 from httpx2 import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from flowcore.core.security import hash_secret
 from flowcore.models import ApiKey, User, Workspace, WorkspaceRole
+from flowcore.modules.workspaces import service
 from tests.factories import make_api_key, make_user, make_workspace
 
 pytestmark = pytest.mark.integration
@@ -193,6 +194,24 @@ async def test_use_records_last_used_at(
 
     await session.refresh(key)
     assert key.last_used_at is not None
+
+
+async def test_recording_use_does_not_commit_the_request_session(
+    committing_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    async with committing_sessions() as setup, setup.begin():
+        workspace = await make_workspace(setup)
+        key, raw_key = await make_api_key(setup, workspace)
+
+    async with committing_sessions() as session:
+        pending = await session.get_one(Workspace, workspace.id)
+        pending.name = "Not committed"
+        await service.authenticate_api_key(session, raw_key)
+        await session.rollback()
+
+    async with committing_sessions() as check:
+        assert (await check.get_one(Workspace, workspace.id)).name == workspace.name
+        assert (await check.get_one(ApiKey, key.id)).last_used_at is not None
 
 
 async def test_key_role_is_enforced(

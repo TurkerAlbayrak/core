@@ -107,9 +107,9 @@ class HttpRequestNode(Node[HttpRequestConfig]):
         ) as client:
             request = client.build_request(
                 config.method,
-                config.url,
+                # params= would replace a query string already in the URL; merge instead.
+                httpx2.URL(config.url).copy_merge_params(config.query),
                 headers=config.headers,
-                params=config.query,
                 json=config.body,
             )
             response = await client.send(request, stream=True)

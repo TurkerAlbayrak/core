@@ -45,6 +45,26 @@ async def test_get_returns_status_headers_and_json_body() -> None:
     assert result.metadata["url"].startswith("https://api.example.com/orders?")
 
 
+@pytest.mark.parametrize(
+    ("url", "query", "expected"),
+    [
+        ("https://api.example.com/orders?x=1", {}, "x=1"),
+        ("https://api.example.com/orders?x=1&page=1", {"page": 2}, "x=1&page=2"),
+        ("https://api.example.com/orders", {"open": True}, "open=true"),
+    ],
+)
+async def test_query_is_merged_into_the_url(url: str, query: dict[str, Any], expected: str) -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200)
+
+    await node(handler, url=url, query=query).execute(CTX, [])
+
+    assert seen[0].url.query.decode() == expected
+
+
 async def test_post_sends_the_body_as_json() -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         assert request.method == "POST"

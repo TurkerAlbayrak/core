@@ -268,3 +268,19 @@ async def test_key_does_not_work_on_user_routes(
     response = await api_client.get("/api/v1/me", headers={"X-API-Key": raw_key})
 
     assert response.status_code == 401
+
+
+async def test_bearer_token_and_api_key_together_are_refused(
+    api_client: AsyncClient,
+    session: AsyncSession,
+    workspace: Workspace,
+    owner_headers: dict[str, str],
+) -> None:
+    _, raw_key = await make_api_key(session, workspace)
+
+    response = await api_client.get(
+        f"/api/v1/workspaces/{workspace.id}", headers=owner_headers | {"X-API-Key": raw_key}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "auth.ambiguous_credentials"

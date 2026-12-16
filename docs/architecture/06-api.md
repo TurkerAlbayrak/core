@@ -7,7 +7,7 @@ Geliştirme başladıktan sonra tek doğruluk kaynağı otomatik üretilen OpenA
 | Konu | Kural |
 |---|---|
 | Önek | `/api/v1` (sistem ve webhook endpoint'leri hariç) |
-| Kimlik doğrulama | `Authorization: Bearer <access_token>` veya `X-API-Key: fc_<prefix>_<secret>` |
+| Kimlik doğrulama | `Authorization: Bearer <access_token>` veya `X-API-Key: fc_<prefix>_<secret>`. İkisi birlikte gönderilirse `400 auth.ambiguous_credentials` |
 | Workspace kapsamı | Path: workspace'e ait her kaynak `/api/v1/workspaces/{ws}/…` altındadır (`{ws}` = workspace id). Kapsam header ile seçilmez. Kullanıcı üye değilse ya da API key başka workspace'e aitse **404** (varlık sızdırılmaz) |
 | Başarılı yanıt | `{ "data": …, "meta": { "next_cursor": "…" } }` |
 | Hata yanıtı | `{ "error": { "code": "workflow.invalid", "message": "…", "details": [...], "request_id": "…" } }` |

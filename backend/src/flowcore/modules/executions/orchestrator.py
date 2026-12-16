@@ -1,0 +1,206 @@
+"""Advances executions: decides which nodes run next and records every step (04 §4).
+
+Each public method is one transaction that starts by locking the execution row, so an
+execution has exactly one writer at a time while different executions move in parallel
+(ADR-0006). The orchestrator never runs nodes: it returns the tasks to run, a dispatcher
+runs them and reports each outcome back. Decisions read only the state in the database,
+so outcomes may arrive in any order, late (after a cancel) or twice.
+"""
+
+import uuid
+from collections.abc import Mapping
+from datetime import UTC, datetime
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from flowcore.core.logging import get_logger
+from flowcore.modules.executions import planner, repository
+from flowcore.modules.executions.dag import CompiledDag, DagCache, InvalidWorkflowError
+from flowcore.modules.executions.data import ExecutionContext, NodeInput, prepare_input
+from flowcore.modules.executions.models import Execution, NodeRun
+from flowcore.modules.executions.state import (
+    EXECUTION_TERMINAL,
+    NODE_RUN_TERMINAL,
+    ExecutionStatus,
+    NodeRunStatus,
+    transition_execution,
+    transition_node_run,
+)
+from flowcore.modules.executions.tasks import StartedTask, Task, TaskOutcome
+from flowcore.modules.nodes.base import ErrorKind, NodeError
+from flowcore.modules.nodes.registry import NodeRegistry
+from flowcore.modules.workflows.models import WorkflowVersion
+
+logger = get_logger(__name__)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class Orchestrator:
+    def __init__(self, sessions: async_sessionmaker[AsyncSession], registry: NodeRegistry) -> None:
+        self._sessions = sessions
+        self._dags = DagCache(registry)
+
+    async def start(self, execution_id: uuid.UUID) -> list[Task]:
+        """Move a pending execution to running and queue its trigger."""
+        async with self._sessions() as session, session.begin():
+            execution = await repository.lock_execution(session, execution_id)
+            if execution is None or execution.status is not ExecutionStatus.PENDING:
+                return []  # cancelled before it started, or started twice
+            transition_execution(execution, ExecutionStatus.RUNNING)
+            try:
+                dag = await self._dag(session, execution)
+            except InvalidWorkflowError as exc:
+                # The version was valid when saved; a node type may have been removed since.
+                execution.error = {"kind": ErrorKind.USER, "message": str(exc)}
+                transition_execution(execution, ExecutionStatus.FAILED)
+                return []
+            runs = {
+                node_id: NodeRun(
+                    execution_id=execution.id,
+                    node_id=node_id,
+                    attempt=1,
+                    status=NodeRunStatus.PENDING,
+                )
+                for node_id in dag.order
+            }
+            session.add_all(runs.values())
+            logger.info("execution_started", execution_id=str(execution.id))
+            return self._advance(execution, dag, runs)
+
+    async def begin(self, task: Task, *, worker_id: str) -> StartedTask | None:
+        """Mark a queued task as running; ``None`` means it must not run (any more)."""
+        async with self._sessions() as session, session.begin():
+            execution = await repository.lock_execution(session, task.execution_id)
+            if execution is None or execution.status in EXECUTION_TERMINAL:
+                return None
+            run = await repository.get_node_run(
+                session, task.execution_id, task.node_id, task.attempt
+            )
+            if run is None or run.status is not NodeRunStatus.QUEUED or run.input is None:
+                return None  # delivered twice
+            dag = await self._dag(session, execution)
+            transition_node_run(run, NodeRunStatus.RUNNING)
+            run.worker_id = worker_id
+            node = dag.nodes[task.node_id]
+            return StartedTask(
+                node_class=node.node_class,
+                input=NodeInput(items=run.input["items"], config=run.input["config"]),
+                timeout_seconds=node.spec.timeout_seconds,
+            )
+
+    async def complete(self, task: Task, outcome: TaskOutcome) -> list[Task]:
+        """Record a task's outcome, then retry it, fail the execution or move on."""
+        async with self._sessions() as session, session.begin():
+            execution = await repository.lock_execution(session, task.execution_id)
+            if execution is None or execution.status in EXECUTION_TERMINAL:
+                return []  # e.g. cancelled while the node ran: the result is ignored
+            run = await repository.get_node_run(
+                session, task.execution_id, task.node_id, task.attempt
+            )
+            if run is None or run.handled_at is not None or run.status is not NodeRunStatus.RUNNING:
+                return []  # duplicate delivery
+            dag = await self._dag(session, execution)
+            now = _now()
+            run.handled_at = now
+            if outcome.error_kind is None:
+                run.output = outcome.output
+                transition_node_run(run, NodeRunStatus.SUCCEEDED, now=now)
+                return self._advance(execution, dag, await self._latest(session, execution.id))
+
+            _record_failure(run, outcome.error_kind, outcome.error_message, now)
+            policy = dag.nodes[run.node_id].spec.retry
+            if policy is not None and planner.should_retry(policy, run.attempt, outcome.error_kind):
+                retry = NodeRun(
+                    execution_id=execution.id,
+                    node_id=run.node_id,
+                    attempt=run.attempt + 1,
+                    status=NodeRunStatus.PENDING,
+                    input=run.input,  # same ancestors, so the same resolved input
+                )
+                transition_node_run(retry, NodeRunStatus.QUEUED, now=now)
+                retry.scheduled_at = now
+                session.add(retry)
+                delay = planner.retry_delay(policy, run.attempt)
+                logger.info("node_retry_scheduled", node_id=run.node_id, attempt=retry.attempt)
+                return [Task(execution.id, run.node_id, retry.attempt, delay)]
+
+            _fail(execution, await self._latest(session, execution.id), run)
+            return []
+
+    async def cancel(self, execution_id: uuid.UUID) -> bool:
+        """Cancel an unfinished execution and every unfinished node run; ``False`` if finished."""
+        async with self._sessions() as session, session.begin():
+            execution = await repository.lock_execution(session, execution_id)
+            if execution is None or execution.status in EXECUTION_TERMINAL:
+                return False
+            now = _now()
+            for run in (await self._latest(session, execution_id)).values():
+                if run.status not in NODE_RUN_TERMINAL:
+                    transition_node_run(run, NodeRunStatus.CANCELLED, now=now)
+            transition_execution(execution, ExecutionStatus.CANCELLED, now=now)
+            logger.info("execution_cancelled", execution_id=str(execution_id))
+            return True
+
+    async def _dag(self, session: AsyncSession, execution: Execution) -> CompiledDag:
+        version = await session.get(WorkflowVersion, execution.workflow_version_id)
+        if version is None:  # pragma: no cover - guaranteed by the foreign key
+            raise LookupError(f"Version {execution.workflow_version_id} not found")
+        return self._dags.get(version.checksum, version.definition)
+
+    @staticmethod
+    async def _latest(session: AsyncSession, execution_id: uuid.UUID) -> dict[str, NodeRun]:
+        return planner.latest_attempts(await repository.list_node_runs(session, execution_id))
+
+    @staticmethod
+    def _advance(
+        execution: Execution, dag: CompiledDag, latest: Mapping[str, NodeRun]
+    ) -> list[Task]:
+        """Skip what can no longer run, queue what can, finish when nothing is left."""
+        now = _now()
+        results = planner.succeeded_results(latest)
+        decided = planner.plan(dag, {node: run.status for node, run in latest.items()}, results)
+        for node_id in decided.skip:
+            transition_node_run(latest[node_id], NodeRunStatus.SKIPPED, now=now)
+
+        context = ExecutionContext(id=execution.id, input=execution.input)
+        tasks: list[Task] = []
+        for node_id in decided.ready:
+            run = latest[node_id]
+            transition_node_run(run, NodeRunStatus.QUEUED, now=now)
+            run.scheduled_at = now
+            try:
+                run.input = prepare_input(dag, node_id, results, context).dump()
+            except NodeError as exc:
+                # The config cannot be resolved: the node fails without running.
+                transition_node_run(run, NodeRunStatus.RUNNING, now=now)
+                run.handled_at = now
+                _record_failure(run, exc.kind, str(exc), now)
+                _fail(execution, latest, run)
+                return []
+            tasks.append(Task(execution.id, node_id, run.attempt))
+
+        if all(run.status in NODE_RUN_TERMINAL for run in latest.values()):
+            transition_execution(execution, ExecutionStatus.SUCCEEDED, now=now)
+            logger.info("execution_succeeded", execution_id=str(execution.id))
+        return tasks
+
+
+def _record_failure(run: NodeRun, kind: ErrorKind, message: str, now: datetime) -> None:
+    run.error = {"kind": kind, "message": message}
+    transition_node_run(run, NodeRunStatus.FAILED, now=now)
+
+
+def _fail(execution: Execution, latest: Mapping[str, NodeRun], failed: NodeRun) -> None:
+    """A node failed for good: nothing else runs (``continue_on_fail`` comes later)."""
+    now = _now()
+    for run in latest.values():
+        if run.status is NodeRunStatus.PENDING:
+            transition_node_run(run, NodeRunStatus.SKIPPED, now=now)
+        elif run.status not in NODE_RUN_TERMINAL:
+            transition_node_run(run, NodeRunStatus.CANCELLED, now=now)
+    execution.error = {"node_id": failed.node_id, "attempt": failed.attempt, **(failed.error or {})}
+    transition_execution(execution, ExecutionStatus.FAILED, now=now)
+    logger.info("execution_failed", execution_id=str(execution.id), node_id=failed.node_id)

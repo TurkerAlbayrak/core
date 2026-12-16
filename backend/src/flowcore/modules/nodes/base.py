@@ -123,6 +123,14 @@ class Node[ConfigT: BaseModel](ABC):
     @abstractmethod
     async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult: ...
 
+    def default_timeout(self) -> float:
+        """Run time limit when the workflow sets none.
+
+        A node whose config has its own time limit derives this from it, so the
+        configured value is not cut short by the class default.
+        """
+        return self.default_timeout_seconds
+
     def classify_error(self, exc: Exception) -> ErrorKind:
         match exc:
             case NodeError():
@@ -136,7 +144,7 @@ class Node[ConfigT: BaseModel](ABC):
         self, ctx: NodeContext, items: list[Item], *, timeout_seconds: float | None = None
     ) -> NodeResult:
         """Execute within a timeout (the node's default unless the workflow overrides it)."""
-        limit = timeout_seconds or self.default_timeout_seconds
+        limit = timeout_seconds or self.default_timeout()
         deadline = asyncio.timeout(limit)
         try:
             async with deadline:

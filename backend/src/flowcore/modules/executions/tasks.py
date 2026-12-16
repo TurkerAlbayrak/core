@@ -44,4 +44,5 @@ class TaskOutcome:
 
     @classmethod
     def failed(cls, kind: ErrorKind, message: str) -> "TaskOutcome":
-        return cls(error_kind=kind, error_message=message)
+        # The message ends up in jsonb, which cannot hold NUL characters.
+        return cls(error_kind=kind, error_message=message.replace("\x00", "\\u0000"))

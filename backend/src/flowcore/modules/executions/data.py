@@ -41,14 +41,38 @@ class NodeInput:
         return {"items": self.items, "config": self.config}
 
 
-def ensure_items(value: Any, where: str) -> list[Item]:
-    """Check that ``value`` is a list of JSON objects; raises a permanent ``NodeError``."""
-    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
-        raise NodeError(f"{where} must be a list of JSON objects")
+def contains_nul(value: Any) -> bool:
+    """Whether a NUL character occurs in any string or key of a JSON value.
+
+    JSON allows it, but PostgreSQL ``jsonb`` refuses ``\\u0000``: such a value cannot be
+    stored, so it is rejected before it reaches the database.
+    """
+    match value:
+        case str():
+            return "\x00" in value
+        case dict():
+            return any(contains_nul(k) or contains_nul(v) for k, v in value.items())
+        case list():
+            return any(contains_nul(v) for v in value)
+        case _:
+            return False
+
+
+def _ensure_storable(value: Any, what: str) -> None:
     try:
         json.dumps(value, allow_nan=False)
     except (TypeError, ValueError) as exc:
-        raise NodeError(f"{where} is not valid JSON: {exc}") from exc
+        raise NodeError(f"{what} is not valid JSON: {exc}") from exc
+    if contains_nul(value):
+        raise NodeError(f"{what} contains a NUL character (\\u0000), which cannot be stored")
+
+
+def ensure_items(value: Any, where: str) -> list[Item]:
+    """Check that ``value`` is a list of storable JSON objects; raises a permanent
+    ``NodeError``."""
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        raise NodeError(f"{where} must be a list of JSON objects")
+    _ensure_storable(value, where)
     return value
 
 
@@ -60,10 +84,7 @@ def dump_result(result: NodeResult, output_ports: tuple[str, ...]) -> dict[str, 
     ports = {
         port: ensure_items(items, f"Output port {port!r}") for port, items in result.outputs.items()
     }
-    try:
-        json.dumps(result.metadata, allow_nan=False)
-    except (TypeError, ValueError) as exc:
-        raise NodeError(f"Node metadata is not valid JSON: {exc}") from exc
+    _ensure_storable(result.metadata, "Node metadata")
     return {"ports": ports, "metadata": result.metadata}
 
 

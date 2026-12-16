@@ -66,8 +66,9 @@ class InProcessDispatcher:
     async def _start(self, execution_id: uuid.UUID) -> None:
         try:
             await self.dispatch(await self.orchestrator.start(execution_id))
-        except Exception:
+        except Exception as exc:
             logger.exception("execution_start_failed", execution_id=str(execution_id))
+            await self._abort(execution_id, f"Could not start the execution: {_describe(exc)}")
 
     async def _run(self, task: Task) -> None:
         try:
@@ -78,8 +79,28 @@ class InProcessDispatcher:
                 return
             outcome = await execute_node(started, task)
             await self.dispatch(await self.orchestrator.complete(task, outcome))
-        except Exception:
-            # The database failed us; the execution stays where it is (Phase 3 recovers it).
+        except Exception as exc:
             logger.exception(
                 "node_task_failed", execution_id=str(task.execution_id), node_id=task.node_id
             )
+            message = f"Could not record the outcome of {task.node_id!r}: {_describe(exc)}"
+            await self._abort(task.execution_id, message, task=task)
+
+    async def _abort(
+        self, execution_id: uuid.UUID, message: str, *, task: Task | None = None
+    ) -> None:
+        """Fail the execution rather than leave it running forever.
+
+        If the database cannot be reached at all, this fails too and the execution stays
+        where it is until the recovery of Phase 3.
+        """
+        try:
+            await self.orchestrator.abort(execution_id, message, task=task)
+        except Exception:
+            logger.exception("execution_abort_failed", execution_id=str(execution_id))
+
+
+def _describe(exc: Exception) -> str:
+    # Driver errors can be long and quote the offending value; the log has the full text.
+    text = str(exc).splitlines()[0] if str(exc) else ""
+    return f"{type(exc).__name__}: {text[:200]}".rstrip(": ").replace("\x00", "\\u0000")

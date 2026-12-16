@@ -1,11 +1,13 @@
 """The in-process dispatcher: nodes as asyncio tasks, against committing transactions."""
 
 import asyncio
+import uuid
 from collections.abc import AsyncIterator
 from typing import ClassVar
 
 import pytest
 
+from flowcore.modules.executions import data
 from flowcore.modules.executions.dispatcher import InProcessDispatcher
 from flowcore.modules.executions.orchestrator import Orchestrator
 from flowcore.modules.executions.state import ExecutionStatus, NodeRunStatus
@@ -53,10 +55,25 @@ class BlockingNode(_TestNode):
         raise AssertionError  # pragma: no cover
 
 
+class NulNode(_TestNode):
+    """Returns what a binary HTTP body decoded as text can look like."""
+
+    type = "data.test_nul"
+
+    async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult:
+        return NodeResult.main([{"body": "PK\x03\x04\x00\x00"}])
+
+
+NUL_WORKFLOW = {
+    "nodes": [node("start", "trigger.manual"), node("fetch", "data.test_nul")],
+    "edges": [edge("start", "fetch")],
+}
+
+
 @pytest.fixture
 async def dispatcher(committing_sessions: Sessions) -> AsyncIterator[InProcessDispatcher]:
     registry = NodeRegistry()
-    registry.register_all([*BUILTIN_NODES, BarrierNode, BlockingNode])
+    registry.register_all([*BUILTIN_NODES, BarrierNode, BlockingNode, NulNode])
     dispatcher = InProcessDispatcher(Orchestrator(committing_sessions, registry))
     yield dispatcher
     await dispatcher.aclose()
@@ -115,3 +132,67 @@ async def test_cancel_stops_running_nodes_and_ignores_their_results(
         Task(execution_id, "wait", 1), TaskOutcome.succeeded({"ports": {}, "metadata": {}})
     )
     assert late == []
+
+
+async def run_to_end(dispatcher: InProcessDispatcher, execution_id: uuid.UUID) -> None:
+    dispatcher.submit(execution_id)
+    await asyncio.wait_for(dispatcher.drain(), timeout=5)
+
+
+async def test_output_with_a_nul_character_fails_the_node(
+    committing_sessions: Sessions, dispatcher: InProcessDispatcher
+) -> None:
+    execution_id = await create_execution(committing_sessions, NUL_WORKFLOW)
+
+    await run_to_end(dispatcher, execution_id)
+
+    execution, runs = await load(committing_sessions, execution_id)
+    assert execution.status is ExecutionStatus.FAILED
+    assert execution.error is not None
+    assert execution.error["node_id"] == "fetch"
+    assert execution.error["kind"] == "permanent"
+    assert "NUL character" in execution.error["message"]
+    assert statuses(runs)["fetch"] is NodeRunStatus.FAILED
+
+
+async def test_an_outcome_the_database_refuses_fails_the_execution(
+    committing_sessions: Sessions,
+    dispatcher: InProcessDispatcher,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Without the NUL check the output reaches PostgreSQL, which refuses it. The
+    # execution used to stay running forever.
+    monkeypatch.setattr(data, "contains_nul", lambda _: False)
+    execution_id = await create_execution(committing_sessions, NUL_WORKFLOW)
+
+    await run_to_end(dispatcher, execution_id)
+
+    execution, runs = await load(committing_sessions, execution_id)
+    assert execution.status is ExecutionStatus.FAILED
+    assert execution.error is not None
+    assert execution.error["node_id"] == "fetch"
+    assert execution.error["message"].startswith("Could not record the outcome of 'fetch': ")
+    assert "\x00" not in execution.error["message"]
+    assert statuses(runs) == {"start": NodeRunStatus.SUCCEEDED, "fetch": NodeRunStatus.FAILED}
+
+
+async def test_a_start_that_cannot_be_recorded_fails_the_execution(
+    committing_sessions: Sessions,
+    dispatcher: InProcessDispatcher,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def broken_start(execution_id: uuid.UUID) -> list[Task]:
+        raise RuntimeError("connection reset\nwith details")
+
+    monkeypatch.setattr(dispatcher.orchestrator, "start", broken_start)
+    execution_id = await create_execution(committing_sessions, NUL_WORKFLOW)
+
+    await run_to_end(dispatcher, execution_id)
+
+    execution, runs = await load(committing_sessions, execution_id)
+    assert execution.status is ExecutionStatus.FAILED
+    assert execution.error == {
+        "kind": "permanent",
+        "message": "Could not start the execution: RuntimeError: connection reset",
+    }
+    assert runs == []

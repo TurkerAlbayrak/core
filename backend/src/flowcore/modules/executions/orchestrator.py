@@ -144,6 +144,42 @@ class Orchestrator:
             logger.info("execution_cancelled", execution_id=str(execution_id))
             return True
 
+    async def abort(
+        self, execution_id: uuid.UUID, message: str, *, task: Task | None = None
+    ) -> None:
+        """Fail an execution whose last step could not be recorded.
+
+        Called by a dispatcher when ``start`` or ``complete`` raised, e.g. because the
+        database refused a value. Runs in a fresh transaction, so it works whenever the
+        database is still reachable; the failed step's changes were rolled back. Does
+        nothing if the execution has finished meanwhile.
+        """
+        async with self._sessions() as session, session.begin():
+            execution = await repository.lock_execution(session, execution_id)
+            if execution is None or execution.status in EXECUTION_TERMINAL:
+                return
+            now = _now()
+            if execution.status is ExecutionStatus.PENDING:
+                transition_execution(execution, ExecutionStatus.RUNNING, now=now)
+            latest = await self._latest(session, execution_id)
+            run = latest.get(task.node_id) if task is not None else None
+            if (
+                task is not None
+                and run is not None
+                and run.attempt == task.attempt
+                and run.status is NodeRunStatus.RUNNING
+            ):
+                run.handled_at = now
+                _record_failure(run, ErrorKind.PERMANENT, message, now)
+                _fail(execution, latest, run)
+                return
+            for other in latest.values():
+                if other.status not in NODE_RUN_TERMINAL:
+                    transition_node_run(other, NodeRunStatus.CANCELLED, now=now)
+            execution.error = {"kind": ErrorKind.PERMANENT, "message": message}
+            transition_execution(execution, ExecutionStatus.FAILED, now=now)
+            logger.warning("execution_aborted", execution_id=str(execution_id))
+
     async def _dag(self, session: AsyncSession, execution: Execution) -> CompiledDag:
         version = await session.get(WorkflowVersion, execution.workflow_version_id)
         if version is None:  # pragma: no cover - guaranteed by the foreign key

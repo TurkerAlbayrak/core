@@ -4,7 +4,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, IPvAnyNetwork, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEV_JWT_SECRET = "dev-only-insecure-jwt-secret-change-me"  # noqa: S105
@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr = SecretStr(_DEV_JWT_SECRET)
     access_token_ttl_seconds: int = Field(default=15 * 60, gt=0)
     refresh_token_ttl_seconds: int = Field(default=14 * 24 * 60 * 60, gt=0)
+
+    # The HTTP Request node only reaches public internet addresses. Networks listed
+    # here are reachable too, e.g. '["127.0.0.1/32"]' for a local test server.
+    http_node_allowed_networks: list[IPvAnyNetwork] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _require_real_secret_in_production(self) -> Self:

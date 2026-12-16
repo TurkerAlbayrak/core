@@ -6,8 +6,9 @@ workspaces are treated as absent.
 """
 
 import uuid
+from datetime import datetime
 
-from sqlalchemy import Select, exists, select
+from sqlalchemy import Select, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from flowcore.core.pagination import CursorParams, Page, paginate
@@ -135,6 +136,10 @@ async def get_api_key(
     return await session.scalar(
         select(ApiKey).where(ApiKey.workspace_id == workspace_id, ApiKey.id == key_id)
     )
+
+
+async def touch_api_key(session: AsyncSession, key_id: uuid.UUID, now: datetime) -> None:
+    await session.execute(update(ApiKey).where(ApiKey.id == key_id).values(last_used_at=now))
 
 
 async def get_api_key_by_prefix(session: AsyncSession, prefix: str) -> ApiKey | None:

@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from flowcore.config import Settings
 from flowcore.core.errors import ConflictError, ForbiddenError, NotFoundError, UnauthorizedError
@@ -81,9 +82,20 @@ async def authenticate_api_key(session: AsyncSession, raw_key: str) -> ApiKey:
         raise invalid
 
     if key.last_used_at is None or now - key.last_used_at > _API_KEY_TOUCH_INTERVAL:
-        key.last_used_at = now
-        await session.commit()
+        await _record_api_key_use(session, key, now)
     return key
+
+
+async def _record_api_key_use(session: AsyncSession, key: ApiKey, now: datetime) -> None:
+    """Write ``last_used_at`` in a short transaction of its own.
+
+    Committing the request's session here would also commit whatever the request had
+    pending by then, in the middle of its access check.
+    """
+    async with AsyncSession(bind=session.bind) as own, own.begin():
+        await repository.touch_api_key(own, key.id, now)
+    # The request's copy is updated without marking it dirty, so it is not written twice.
+    set_committed_value(key, "last_used_at", now)
 
 
 async def resolve_access(

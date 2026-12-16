@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from flowcore.core.security import generate_secret, hash_secret
 from flowcore.models import (
     ApiKey,
+    Execution,
+    NodeRun,
     User,
     Workflow,
     WorkflowVersion,
@@ -18,6 +20,7 @@ from flowcore.models import (
     WorkspaceMember,
     WorkspaceRole,
 )
+from flowcore.modules.executions.models import TriggerType
 
 _sequence = count(1)
 
@@ -106,3 +109,27 @@ async def make_api_key(
     session.add(key)
     await session.flush()
     return key, raw_key
+
+
+async def make_execution(
+    session: AsyncSession, version: WorkflowVersion, workspace: Workspace, **overrides: Any
+) -> Execution:
+    values: dict[str, Any] = {
+        "workspace_id": workspace.id,
+        "workflow_id": version.workflow_id,
+        "workflow_version_id": version.id,
+        "trigger_type": TriggerType.MANUAL,
+    }
+    execution = Execution(**(values | overrides))
+    session.add(execution)
+    await session.flush()
+    return execution
+
+
+async def make_node_run(
+    session: AsyncSession, execution: Execution, node_id: str = "start", **overrides: Any
+) -> NodeRun:
+    run = NodeRun(**({"execution_id": execution.id, "node_id": node_id} | overrides))
+    session.add(run)
+    await session.flush()
+    return run

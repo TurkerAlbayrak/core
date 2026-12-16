@@ -7,7 +7,7 @@ import re
 import secrets
 import unicodedata
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
@@ -54,6 +54,10 @@ class Access:
 
 def _workspace_not_found() -> NotFoundError:
     return NotFoundError("Workspace not found", code="workspace.not_found")
+
+
+def _forbidden(permission: Permission) -> ForbiddenError:
+    return ForbiddenError(f"Your role cannot perform {permission}", code="auth.forbidden")
 
 
 async def authenticate_api_key(session: AsyncSession, raw_key: str) -> ApiKey:
@@ -113,7 +117,7 @@ async def resolve_access(
         raise UnauthorizedError
 
     if not has_permission(access.role, permission):
-        raise ForbiddenError(f"Your role cannot perform {permission}", code="auth.forbidden")
+        raise _forbidden(permission)
     return access
 
 
@@ -219,16 +223,39 @@ def _check_owner_change(access: Access, *roles: WorkspaceRole | None) -> None:
         )
 
 
+async def _lock_members(session: AsyncSession, access: Access) -> Access:
+    """Serialize membership changes in the workspace and recheck the caller's role.
+
+    Each change used to lock its target member row first and every owner row second.
+    Two owners demoting each other therefore each held the row the other one needed:
+    PostgreSQL broke the deadlock by aborting one request, which surfaced as a 500.
+    Locking the workspace row first makes the changes run one after the other.
+
+    The caller's role was read before the lock and may be stale by now: the change that
+    ran first may have demoted or removed the caller. It is read again under the lock.
+    """
+    await repository.lock_workspace(session, access.workspace.id)
+    if access.user is None:  # the member endpoints already refuse API keys
+        raise ForbiddenError("This endpoint requires a user session", code="auth.user_required")
+    membership = await repository.get_membership(session, access.workspace.id, access.user.id)
+    if membership is None:
+        raise _workspace_not_found()
+    if not has_permission(membership.role, Permission.MEMBERS_MANAGE):
+        raise _forbidden(Permission.MEMBERS_MANAGE)
+    return replace(access, role=membership.role)
+
+
 async def _ensure_not_last_owner(
     session: AsyncSession, workspace_id: uuid.UUID, user_id: uuid.UUID
 ) -> None:
-    if await repository.lock_owner_ids(session, workspace_id) == [user_id]:
+    if await repository.get_owner_ids(session, workspace_id) == [user_id]:
         raise ConflictError("A workspace must keep at least one owner", code="workspace.last_owner")
 
 
 async def add_member(
     session: AsyncSession, access: Access, *, email: str, role: WorkspaceRole
 ) -> Member:
+    access = await _lock_members(session, access)
     _check_owner_change(access, role)
     user = await auth_service.get_user_by_email(session, email)
     if user is None or not user.is_active:
@@ -261,6 +288,7 @@ async def _get_member_for_update(
 async def change_member_role(
     session: AsyncSession, access: Access, *, user_id: uuid.UUID, role: WorkspaceRole
 ) -> Member:
+    access = await _lock_members(session, access)
     workspace_id = access.workspace.id
     member = await _get_member_for_update(session, workspace_id, user_id)
     _check_owner_change(access, member.role, role)
@@ -278,6 +306,7 @@ async def change_member_role(
 
 
 async def remove_member(session: AsyncSession, access: Access, *, user_id: uuid.UUID) -> None:
+    access = await _lock_members(session, access)
     workspace_id = access.workspace.id
     member = await _get_member_for_update(session, workspace_id, user_id)
     _check_owner_change(access, member.role)

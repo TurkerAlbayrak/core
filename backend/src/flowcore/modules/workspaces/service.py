@@ -27,6 +27,9 @@ from flowcore.modules.workspaces.permissions import Permission, has_permission
 logger = get_logger(__name__)
 
 API_KEY_PREFIX = "fc"
+# 64 random bits: a prefix collision needs billions of keys before it becomes likely.
+_API_KEY_PREFIX_BYTES = 8
+_API_KEY_ATTEMPTS = 3
 # last_used_at is informational; writing it on every request would cost a row update each.
 _API_KEY_TOUCH_INTERVAL = timedelta(minutes=1)
 
@@ -332,18 +335,29 @@ async def create_api_key(
     """Return the stored key and the full secret, which is never retrievable again."""
     if role is WorkspaceRole.OWNER:
         raise ForbiddenError("API keys cannot have the owner role", code="api_key.invalid_role")
-    prefix = secrets.token_hex(4)
-    raw_key = f"{API_KEY_PREFIX}_{prefix}_{generate_secret()}"
-    key = ApiKey(
-        workspace_id=access.workspace.id,
-        created_by=access.actor_id,
-        name=name,
-        prefix=prefix,
-        key_hash=hash_secret(raw_key),
-        role=role,
-        expires_at=expires_at,
-    )
-    session.add(key)
+    attempt = 1
+    while True:
+        prefix = secrets.token_hex(_API_KEY_PREFIX_BYTES)
+        raw_key = f"{API_KEY_PREFIX}_{prefix}_{generate_secret()}"
+        key = ApiKey(
+            workspace_id=access.workspace.id,
+            created_by=access.actor_id,
+            name=name,
+            prefix=prefix,
+            key_hash=hash_secret(raw_key),
+            role=role,
+            expires_at=expires_at,
+        )
+        try:
+            # A savepoint per attempt: a duplicate prefix undoes only this insert.
+            async with session.begin_nested():
+                session.add(key)
+            break
+        except IntegrityError:
+            if attempt == _API_KEY_ATTEMPTS:
+                raise
+            logger.warning("api_key_prefix_collision", attempt=attempt)
+            attempt += 1
     await session.commit()
     await session.refresh(key)
     logger.info("api_key_created", workspace_id=str(access.workspace.id), api_key_id=str(key.id))

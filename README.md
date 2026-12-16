@@ -333,7 +333,33 @@ Invoke-RestMethod "$wsUrl/workflows" -Method Post -Headers $auth -ContentType "a
 | Expression'lar | Config içindeki `{{ … }}` kısıtlı bir dilde yazılır (ADR-0008): `$node.<id>.output.<alan>`, `$input.items[0]`, `$execution.id`, literal'ler, `== != < <= > >=`, `and / or / not`, `len lower upper now`. `eval`, aritmetik, attribute erişimi yok. Tek bir `{{ }}` olan metin değerin tipini korur, karışık metinde değerler yazıya çevrilir; olmayan yol `null` döner |
 | Sürümler | Her geçerli kayıt değişmez bir `workflow_version` olur (`number`, `parent_version_id`, SHA-256 `checksum`); aynı tanım tekrar kaydedilirse yeni sürüm açılmaz. `base_version_id` eski kalmışsa **409** |
 | Silme | Soft delete; sürümler saklanır |
-| Bilinen eksikler | Expression'lar çalıştırma sırasında Gün 7'de orchestrator ile çözülecek; HTTP node iç ağ adreslerini engellemiyor (SSRF, Gün 21) ve item başına değil çalıştırma başına bir istek atıyor |
+| Bilinen eksikler | HTTP node iç ağ adreslerini engellemiyor (SSRF, Gün 21) ve item başına değil çalıştırma başına bir istek atıyor |
+
+### Çalıştırma
+
+```powershell
+$wf = Invoke-RestMethod "$wsUrl/workflows" -Method Post -Headers $auth -ContentType "application/json" `
+  -Body (@{ name = "Selam"; definition = @{
+    nodes = @(
+      @{ id = "start"; type = "trigger.manual" },
+      @{ id = "greet"; type = "data.transform"; config = @{ set = @{ text = "Merhaba {{ `$node.start.output.name }}" } } }
+    )
+    edges = @(@{ from = "start"; to = "greet" })
+  } } | ConvertTo-Json -Depth 10)
+$run = Invoke-RestMethod "$wsUrl/workflows/$($wf.data.id)/execute" -Method Post -Headers ($auth + @{ "Idempotency-Key" = "demo-1" }) `
+  -ContentType "application/json" -Body (@{ input = @{ name = "Ada" } } | ConvertTo-Json)
+Invoke-RestMethod "$wsUrl/executions/$($run.data.id)" -Headers $auth               # status: succeeded
+(Invoke-RestMethod "$wsUrl/executions/$($run.data.id)/nodes/greet" -Headers $auth).data.output
+```
+
+| Uç | Davranış |
+|---|---|
+| `POST /workflows/{id}/execute` | Aktif sürümü arka planda çalıştırır, **202** ve `pending` execution döner. `Idempotency-Key` ile aynı istek tekrar gelirse aynı execution **200** ile döner; anahtar farklı bir istekle kullanılırsa **409** `conflict.idempotency`. Yetki: editor ve üstü |
+| `GET /executions` | Yeniden eskiye, cursor sayfalı; `workflow_id` ve `status` filtresi |
+| `GET /executions/{id}` | Durum, input, hata, zaman damgaları |
+| `GET /executions/{id}/nodes` | Bütün node run'lar (retry denemeleri dahil), veri olmadan |
+| `GET /executions/{id}/nodes/{node_id}` | O node'un her denemesi; çözülmüş input, output ve hata ile |
+| `POST /executions/{id}/cancel` | Bitmemiş execution'ı iptal eder, çalışan node'ları durdurur; bitmişse **409** `execution.finished` |
 
 ### Execution engine çekirdeği
 
@@ -348,7 +374,7 @@ Invoke-RestMethod "$wsUrl/workflows" -Method Post -Headers $auth -ContentType "a
 | Zamanlama | Topolojik sırada tek geçiş: ebeveynlerinin hepsi terminal olan `pending` node, gelen kenarlarından biri item taşıyorsa kuyruğa alınır, taşımıyorsa `skipped` olur; böylece seçilmeyen If kolunun bütün alt ağacı aynı adımda atlanır, birleşen node aktif kolun item'larıyla çalışır. Config expression'ları kuyruğa alınırken çözülür; çözülemezse node çalışmadan `failed` olur |
 | Hata ve retry | Yalnızca `transient` hatalar (timeout, ağ) node'un `retry` politikasıyla tekrar denenir: her deneme yeni node run satırı, gecikme `fixed` ya da `exponential` (üst sınır 5 dk, %50–100 jitter). Kalıcı hata ya da tükenen retry execution'ı `failed` yapar; bekleyen node'lar `skipped`, sıradaki/çalışan node'lar `cancelled` olur, execution'ın `error` alanına node, deneme ve mesaj yazılır |
 | Çalıştırma | `InProcessDispatcher` her görevi bir asyncio task'ı olarak API sürecinde çalıştırır; bağımsız node'lar paralel ilerler, aynı execution'ın sonuçları satır kilidiyle sıraya girer. İptal önce DB'yi günceller, sonra yalnızca retry beklemelerini ve node'un kendi kodunu durdurur; orchestrator transaction'ları (satır kilidi tutarken) hiçbir zaman yarıda kesilmez. Node'u çalıştıran `runner.execute_node` her hatayı (çözülen config'in geçersizliği dahil) türüyle birlikte sonuca çevirir |
-| Bilinen eksikler | Süreç durursa yarım kalan execution'lar kurtarılmaz (Faz 3, kuyruk ve worker'larla); `continue_on_fail` yok; çalıştırma API'si ayrı PR'da |
+| Bilinen eksikler | Süreç durursa yarım kalan execution'lar kurtarılmaz (Faz 3, kuyruk ve worker'larla); `continue_on_fail` yok |
 
 ---
 

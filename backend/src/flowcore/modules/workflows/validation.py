@@ -289,6 +289,11 @@ class _Checker:
         ancestors = self.ancestors()
         for node_id, i in self.index.items():
             config = self.definition.nodes[i].config
+            node_class = self.classes.get(node_id)
+            if node_class is not None and node_class.raw_config_fields:
+                # The node checks these itself; they use its variables, not the engine's.
+                raw = node_class.raw_config_fields
+                config = {key: value for key, value in config.items() if key not in raw}
             for sub_path, source in find_templates(config, ("nodes", i, "config")):
                 try:
                     expression = parse(source)

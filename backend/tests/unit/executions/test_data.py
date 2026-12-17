@@ -290,3 +290,22 @@ def test_ports_are_left_out_for_a_single_input_port(dag: CompiledDag) -> None:
     assert node_input.ports is None
     assert "ports" not in node_input.dump()
     assert NodeInput.load(node_input.dump()) == node_input
+
+
+def test_raw_config_fields_are_not_resolved_by_the_engine() -> None:
+    registry = NodeRegistry()
+    registry.register_all(BUILTIN_NODES)
+    steps = [{"type": "data.transform", "config": {"set": {"i": "{{ $loop.index }}"}}}]
+    config = {"steps": steps}
+    dag = compile_dag(
+        {
+            "nodes": [
+                {"id": "start", "type": "trigger.manual"},
+                {"id": "each", "type": "logic.loop", "config": config},
+            ],
+            "edges": [{"from": "start", "to": "each"}],
+        },
+        registry,
+    )
+    node_input = prepare_input(dag, "each", results(start={"main": [{}, {}]}), EXECUTION)
+    assert node_input.config == {"steps": steps}  # resolved by the Loop, per item

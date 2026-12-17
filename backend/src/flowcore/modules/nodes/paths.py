@@ -3,7 +3,14 @@
 Segments are dictionary keys; a segment made of digits indexes into a list.
 """
 
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import StringConstraints
+
+FieldPath = Annotated[
+    str, StringConstraints(pattern=r"^[^.]+(\.[^.]+)*$", min_length=1, max_length=200)
+]
+"""A dotted path as it may appear in a node config."""
 
 
 class _Missing:

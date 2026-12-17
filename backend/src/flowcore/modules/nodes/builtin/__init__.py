@@ -3,6 +3,8 @@
 from typing import Any
 
 from flowcore.modules.nodes.base import Node
+from flowcore.modules.nodes.builtin.data.csv_parse import CsvParseNode
+from flowcore.modules.nodes.builtin.data.json_parse import JsonParseNode
 from flowcore.modules.nodes.builtin.data.transform import TransformNode
 from flowcore.modules.nodes.builtin.integration.http_request import HttpRequestNode
 from flowcore.modules.nodes.builtin.logic.filter import FilterNode
@@ -21,5 +23,7 @@ BUILTIN_NODES: tuple[type[Node[Any]], ...] = (
     LoopNode,
     ParallelNode,
     TransformNode,
+    JsonParseNode,
+    CsvParseNode,
     HttpRequestNode,
 )

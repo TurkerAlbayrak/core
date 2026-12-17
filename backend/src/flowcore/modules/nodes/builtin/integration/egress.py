@@ -17,7 +17,7 @@ the server can: the database, Redis, the cloud metadata service. So:
   If they ever are, each hop goes through this transport again and is checked anew.
 - Environment proxy settings are ignored, since a proxy would connect on our behalf.
 
-Nodes speaking other protocols (PostgreSQL, Redis) call :func:`checked_address`
+Nodes speaking other protocols (PostgreSQL, Redis, SMTP) call :func:`checked_address`
 and connect to the address it returns, under the same rules.
 
 ``FLOWCORE_HTTP_NODE_ALLOWED_NETWORKS`` lets local development reach chosen networks.

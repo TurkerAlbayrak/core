@@ -1,7 +1,9 @@
-"""PostgreSQL and Redis nodes against real servers on this machine."""
+"""PostgreSQL, Redis and SMTP nodes against real servers on this machine."""
 
+import asyncio
 import ipaddress
 import uuid
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
@@ -12,6 +14,10 @@ from flowcore.modules.nodes.base import ErrorKind, Item, NodeContext
 from flowcore.modules.nodes.builtin.integration.egress import EgressPolicy
 from flowcore.modules.nodes.builtin.integration.postgres import PostgresConfig, PostgresNode
 from flowcore.modules.nodes.builtin.integration.redis_node import RedisConfig, RedisNode
+from flowcore.modules.nodes.builtin.integration.smtp_email import (
+    SmtpEmailConfig,
+    SmtpEmailNode,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -146,3 +152,81 @@ async def test_redis_wrong_type_is_permanent(redis_server: dict[str, Any]) -> No
         assert node.classify_error(caught.value) is ErrorKind.PERMANENT
     finally:
         await redis(redis_server, "delete", key)
+
+
+# --- SMTP -----------------------------------------------------------------------------
+
+
+class FakeSmtpServer:
+    """Just enough SMTP to accept a message: no TLS, no AUTH."""
+
+    def __init__(self) -> None:
+        self.envelopes: list[tuple[str, list[str], bytes]] = []
+
+    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(b"220 fake ESMTP\r\n")
+        sender, recipients = "", []
+        while line := await reader.readline():
+            command = line.decode().strip()
+            verb = command.upper()
+            if verb.startswith(("EHLO", "HELO")):
+                writer.write(b"250-fake\r\n250 8BITMIME\r\n")
+            elif verb.startswith("MAIL FROM:"):
+                sender = command[10:].strip("<> ").split(">")[0]
+                writer.write(b"250 OK\r\n")
+            elif verb.startswith("RCPT TO:"):
+                address = command[8:].strip("<> ")
+                if address.startswith("reject"):
+                    writer.write(b"550 no such user\r\n")
+                else:
+                    recipients.append(address)
+                    writer.write(b"250 OK\r\n")
+            elif verb == "DATA":
+                writer.write(b"354 go ahead\r\n")
+                await writer.drain()
+                data = b""
+                while (chunk := await reader.readline()) != b".\r\n":
+                    data += chunk
+                self.envelopes.append((sender, recipients, data))
+                writer.write(b"250 queued\r\n")
+            elif verb == "QUIT":
+                writer.write(b"221 bye\r\n")
+                await writer.drain()
+                break
+            else:
+                writer.write(b"502 not implemented\r\n")
+            await writer.drain()
+        writer.close()
+
+
+@pytest.fixture
+async def smtp() -> AsyncIterator[tuple[FakeSmtpServer, int]]:
+    fake = FakeSmtpServer()
+    server = await asyncio.start_server(fake.handle, "127.0.0.1", 0)
+    async with server:
+        yield fake, server.sockets[0].getsockname()[1]
+
+
+async def test_smtp_sends_a_message(smtp: tuple[FakeSmtpServer, int]) -> None:
+    fake, port = smtp
+    config = SmtpEmailConfig(
+        host="127.0.0.1",
+        port=port,
+        security="none",
+        from_address="flows@example.com",
+        to=["ada@example.com", "reject@example.com"],
+        subject="Report ready",
+        text="Hello",
+        html="<p>Hello</p>",
+    )
+    (item,) = (await SmtpEmailNode(config, policy=LOCAL).run(CTX, [{}])).outputs["main"]
+
+    assert item == {
+        "sent": True,
+        "recipients": ["ada@example.com", "reject@example.com"],
+        "refused": ["reject@example.com"],
+    }
+    ((sender, recipients, data),) = fake.envelopes
+    assert (sender, recipients) == ("flows@example.com", ["ada@example.com"])
+    assert b"Subject: Report ready" in data
+    assert b"text/html" in data

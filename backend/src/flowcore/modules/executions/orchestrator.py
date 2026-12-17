@@ -41,6 +41,7 @@ def _now() -> datetime:
 class Orchestrator:
     def __init__(self, sessions: async_sessionmaker[AsyncSession], registry: NodeRegistry) -> None:
         self._sessions = sessions
+        self.registry = registry
         self._dags = DagCache(registry)
 
     async def start(self, execution_id: uuid.UUID) -> list[Task]:
@@ -125,7 +126,8 @@ class Orchestrator:
                 session.add(retry)
                 delay = planner.retry_delay(policy, run.attempt)
                 logger.info("node_retry_scheduled", node_id=run.node_id, attempt=retry.attempt)
-                return [Task(execution.id, run.node_id, retry.attempt, delay)]
+                node_type = dag.nodes[run.node_id].spec.type
+                return [Task(execution.id, run.node_id, retry.attempt, delay, node_type)]
 
             _fail(execution, await self._latest(session, execution.id), run)
             return []
@@ -216,7 +218,9 @@ class Orchestrator:
                 _record_failure(run, exc.kind, str(exc), now)
                 _fail(execution, latest, run)
                 return []
-            tasks.append(Task(execution.id, node_id, run.attempt))
+            tasks.append(
+                Task(execution.id, node_id, run.attempt, node_type=dag.nodes[node_id].spec.type)
+            )
 
         if all(run.status in NODE_RUN_TERMINAL for run in latest.values()):
             transition_execution(execution, ExecutionStatus.SUCCEEDED, now=now)

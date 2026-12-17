@@ -64,6 +64,23 @@ class NulNode(_TestNode):
         return NodeResult.main([{"body": "PK\x03\x04\x00\x00"}])
 
 
+class LimitedNode(_TestNode):
+    """Records how many copies of it run at the same time."""
+
+    type = "data.test_limited"
+    max_concurrency = 1
+    running: ClassVar[int] = 0
+    peak: ClassVar[int] = 0
+
+    async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult:
+        cls = type(self)
+        cls.running += 1
+        cls.peak = max(cls.peak, cls.running)
+        await asyncio.sleep(0.05)
+        cls.running -= 1
+        return NodeResult.main([{"node": ctx.node_id}])
+
+
 NUL_WORKFLOW = {
     "nodes": [node("start", "trigger.manual"), node("fetch", "data.test_nul")],
     "edges": [edge("start", "fetch")],
@@ -73,7 +90,7 @@ NUL_WORKFLOW = {
 @pytest.fixture
 async def dispatcher(committing_sessions: Sessions) -> AsyncIterator[InProcessDispatcher]:
     registry = NodeRegistry()
-    registry.register_all([*BUILTIN_NODES, BarrierNode, BlockingNode, NulNode])
+    registry.register_all([*BUILTIN_NODES, BarrierNode, BlockingNode, NulNode, LimitedNode])
     dispatcher = InProcessDispatcher(Orchestrator(committing_sessions, registry))
     yield dispatcher
     await dispatcher.aclose()
@@ -107,6 +124,26 @@ async def test_independent_nodes_run_in_parallel(
     assert join.input is not None
     # Fan-in waits for both parents and receives their items in edge order.
     assert join.input["items"] == [{"node": "left"}, {"node": "right"}]
+
+
+async def test_max_concurrency_caps_runs_of_a_node_type(
+    committing_sessions: Sessions, dispatcher: InProcessDispatcher
+) -> None:
+    LimitedNode.running = LimitedNode.peak = 0
+    branches = ["a", "b", "c"]
+    definition = {
+        "nodes": [node("start", "trigger.manual")]
+        + [node(b, "data.test_limited", timeout_seconds=1) for b in branches],
+        "edges": [edge("start", b) for b in branches],
+    }
+    execution_id = await create_execution(committing_sessions, definition)
+    dispatcher.submit(execution_id)
+    await asyncio.wait_for(dispatcher.drain(), timeout=5)
+
+    execution, runs = await load(committing_sessions, execution_id)
+    assert execution.status is ExecutionStatus.SUCCEEDED, execution.error
+    assert LimitedNode.peak == 1
+    assert {r.node_id for r in runs if r.status is NodeRunStatus.SUCCEEDED} >= set(branches)
 
 
 async def test_cancel_stops_running_nodes_and_ignores_their_results(

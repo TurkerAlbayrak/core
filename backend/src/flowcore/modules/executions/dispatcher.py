@@ -36,6 +36,7 @@ class InProcessDispatcher:
         # The parts of those tasks that cancel() and aclose() may stop.
         self._interruptible: dict[uuid.UUID, set[asyncio.Task[Any]]] = {}
         self._closing = False
+        self._limits: dict[str, asyncio.Semaphore] = {}  # per node type with max_concurrency
 
     def submit(self, execution_id: uuid.UUID) -> None:
         """Start a committed, pending execution in the background."""
@@ -100,6 +101,22 @@ class InProcessDispatcher:
 
         running.add_done_callback(forget)
 
+    def _limit(self, task: Task) -> asyncio.Semaphore | None:
+        """The semaphore that caps concurrent runs of the task's node type, if any.
+
+        The task waits for a slot while still queued, so its timeout only starts once
+        it actually runs.
+        """
+        if task.node_type is None:
+            return None
+        node_class = self.orchestrator.registry.get(task.node_type)
+        if node_class is None or node_class.max_concurrency is None:
+            return None
+        limit = self._limits.get(task.node_type)
+        if limit is None:
+            limit = self._limits[task.node_type] = asyncio.Semaphore(node_class.max_concurrency)
+        return limit
+
     async def _start(self, execution_id: uuid.UUID) -> None:
         try:
             await self.dispatch(await self.orchestrator.start(execution_id))
@@ -113,10 +130,18 @@ class InProcessDispatcher:
                 await self._interruptibly(task.execution_id, asyncio.sleep(task.delay_seconds))
             if self._closing:
                 return
-            started = await self.orchestrator.begin(task, worker_id=self.worker_id)
-            if started is None:
-                return
-            outcome = await self._interruptibly(task.execution_id, execute_node(started, task))
+            limit = self._limit(task)
+            if limit is not None:
+                # Waiting for a slot holds nothing, so it may be interrupted too.
+                await self._interruptibly(task.execution_id, limit.acquire())
+            try:
+                started = await self.orchestrator.begin(task, worker_id=self.worker_id)
+                if started is None:
+                    return
+                outcome = await self._interruptibly(task.execution_id, execute_node(started, task))
+            finally:
+                if limit is not None:
+                    limit.release()
             await self.dispatch(await self.orchestrator.complete(task, outcome))
         except _InterruptedError:
             # Cancelled: the database already says so. Shutting down: the node run stays

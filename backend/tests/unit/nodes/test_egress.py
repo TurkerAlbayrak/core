@@ -1,4 +1,4 @@
-"""SSRF guard of the HTTP Request node: where a request may go and where it connects."""
+"""SSRF guard of the network nodes: where a connection may go and where it connects."""
 
 import ipaddress
 from typing import Any
@@ -7,11 +7,16 @@ import httpx2
 import pytest
 
 from flowcore.modules.nodes.base import ErrorKind, NodeContext, NodeError
-from flowcore.modules.nodes.builtin.integration.egress import EgressPolicy, GuardedTransport
+from flowcore.modules.nodes.builtin.integration.egress import (
+    EgressPolicy,
+    GuardedTransport,
+    checked_address,
+)
 from flowcore.modules.nodes.builtin.integration.http_request import (
     HttpRequestConfig,
     HttpRequestNode,
 )
+from flowcore.modules.nodes.registry import get_registry
 
 CTX = NodeContext(node_id="fetch")
 PUBLIC = "93.184.215.14"
@@ -154,3 +159,49 @@ async def test_the_node_is_guarded_by_default() -> None:
 
     with pytest.raises(NodeError, match="not a public internet address"):
         await node.execute(CTX, [])
+
+
+# --- Other protocols ----------------------------------------------------------------
+
+
+async def test_checked_address_returns_an_allowed_address() -> None:
+    address = await checked_address(
+        "db.example.com", 5432, EgressPolicy(), resolver=resolver(PUBLIC)
+    )
+    assert address == PUBLIC
+    assert await checked_address(PUBLIC, 5432, EgressPolicy()) == PUBLIC
+
+
+@pytest.mark.parametrize(
+    ("host", "answers"),
+    [("127.0.0.1", ()), ("db.example.com", (PUBLIC, "10.0.0.5")), ("::ffff:127.0.0.1", ())],
+)
+async def test_checked_address_refuses_internal_addresses(
+    host: str, answers: tuple[str, ...]
+) -> None:
+    with pytest.raises(NodeError, match="not allowed") as caught:
+        await checked_address(host, 6379, EgressPolicy(), resolver=resolver(*answers))
+    assert caught.value.kind is ErrorKind.PERMANENT
+
+
+async def test_checked_address_resolution_failures_are_transient() -> None:
+    async def fail(host: str, port: int) -> list[str]:
+        raise OSError("no such host")
+
+    for bad in (fail, resolver()):
+        with pytest.raises(NodeError, match="Cannot resolve") as caught:
+            await checked_address("nowhere.invalid", 25, EgressPolicy(), resolver=bad)
+        assert caught.value.kind is ErrorKind.TRANSIENT
+
+
+@pytest.mark.parametrize(
+    ("node_type", "config"),
+    [
+        ("integration.postgres", {"database": "d", "user": "u", "query": "select 1"}),
+        ("integration.redis", {"operation": "get", "key": "k"}),
+    ],
+)
+async def test_network_nodes_are_guarded_by_default(node_type: str, config: dict[str, Any]) -> None:
+    node = get_registry().require(node_type).from_config({"host": "127.0.0.1", **config})
+    with pytest.raises(NodeError, match="not allowed"):
+        await node.execute(CTX, [{}])

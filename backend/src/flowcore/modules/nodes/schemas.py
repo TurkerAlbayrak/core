@@ -22,6 +22,7 @@ class NodeTypeOut(BaseModel):
     input_schema: dict[str, Any] | None
     output_schema: dict[str, Any] | None
     default_timeout_seconds: float
+    max_concurrency: int | None
     long_running: bool
 
     @classmethod
@@ -38,5 +39,6 @@ class NodeTypeOut(BaseModel):
             input_schema=node.input_model.model_json_schema() if node.input_model else None,
             output_schema=node.output_model.model_json_schema() if node.output_model else None,
             default_timeout_seconds=node.default_timeout_seconds,
+            max_concurrency=node.max_concurrency,
             long_running=node.long_running,
         )

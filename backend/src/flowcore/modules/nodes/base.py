@@ -111,6 +111,9 @@ class Node[ConfigT: BaseModel](ABC):
     # True when the configured node decides its output ports (see :meth:`outputs`).
     dynamic_outputs: ClassVar[bool] = False
     default_timeout_seconds: ClassVar[float] = 60
+    # How many runs of this node type one dispatcher executes at once; ``None`` means
+    # no limit beyond the dispatcher's own. Protects slow or rate-limited services.
+    max_concurrency: ClassVar[int | None] = None
     long_running: ClassVar[bool] = False  # routed to the long-running worker pool
 
     def __init__(self, config: ConfigT) -> None:

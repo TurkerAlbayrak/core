@@ -54,6 +54,12 @@ mypy_path = "src"
 packages = ["flowcore", "tests"]
 plugins = ["pydantic.mypy"]
 
+[[tool.mypy.overrides]]
+# asyncpg ships no type information; SQLAlchemy wraps it everywhere but the
+# PostgreSQL node, which talks to user databases directly.
+module = ["asyncpg", "asyncpg.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --strict-config"

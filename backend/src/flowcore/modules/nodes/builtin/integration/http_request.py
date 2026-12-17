@@ -9,7 +9,6 @@ from typing import Any, Literal
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field
 
-from flowcore.config import get_settings
 from flowcore.modules.nodes.base import (
     ErrorKind,
     Item,
@@ -20,7 +19,7 @@ from flowcore.modules.nodes.base import (
     NodeResult,
     ValidationIssue,
 )
-from flowcore.modules.nodes.builtin.integration.egress import EgressPolicy, GuardedTransport
+from flowcore.modules.nodes.builtin.integration.egress import GuardedTransport, default_policy
 
 Method = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]
 _NO_BODY: frozenset[str] = frozenset({"GET", "HEAD"})
@@ -121,9 +120,7 @@ class HttpRequestNode(Node[HttpRequestConfig]):
 
     async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult:
         config = self.config
-        transport = self._transport or GuardedTransport(
-            EgressPolicy(tuple(get_settings().http_node_allowed_networks))
-        )
+        transport = self._transport or GuardedTransport(default_policy())
         async with httpx2.AsyncClient(
             transport=transport,
             timeout=config.timeout_seconds,

@@ -9,6 +9,8 @@ from flowcore.modules.nodes.builtin.data.data_validator import DataValidatorNode
 from flowcore.modules.nodes.builtin.data.json_parse import JsonParseNode
 from flowcore.modules.nodes.builtin.data.transform import TransformNode
 from flowcore.modules.nodes.builtin.integration.http_request import HttpRequestNode
+from flowcore.modules.nodes.builtin.integration.postgres import PostgresNode
+from flowcore.modules.nodes.builtin.integration.redis_node import RedisNode
 from flowcore.modules.nodes.builtin.logic.filter import FilterNode
 from flowcore.modules.nodes.builtin.logic.if_else import IfElseNode
 from flowcore.modules.nodes.builtin.logic.loop import LoopNode, ParallelNode
@@ -30,4 +32,6 @@ BUILTIN_NODES: tuple[type[Node[Any]], ...] = (
     DataMapperNode,
     DataValidatorNode,
     HttpRequestNode,
+    PostgresNode,
+    RedisNode,
 )

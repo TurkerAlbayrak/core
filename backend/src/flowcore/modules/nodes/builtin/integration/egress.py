@@ -1,4 +1,4 @@
-"""Outbound HTTP for nodes, guarded against server-side request forgery (SSRF).
+"""Outbound connections of nodes, guarded against server-side request forgery (SSRF).
 
 Anyone may register, create a workspace and run an HTTP Request node, then read the
 response from the execution's output. Without a guard, that node could reach whatever
@@ -17,6 +17,9 @@ the server can: the database, Redis, the cloud metadata service. So:
   If they ever are, each hop goes through this transport again and is checked anew.
 - Environment proxy settings are ignored, since a proxy would connect on our behalf.
 
+Nodes speaking other protocols (PostgreSQL, Redis) call :func:`checked_address`
+and connect to the address it returns, under the same rules.
+
 ``FLOWCORE_HTTP_NODE_ALLOWED_NETWORKS`` lets local development reach chosen networks.
 """
 
@@ -28,6 +31,7 @@ from dataclasses import dataclass
 
 import httpx2
 
+from flowcore.config import get_settings
 from flowcore.modules.nodes.base import ErrorKind, NodeError
 
 type IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -65,6 +69,33 @@ async def resolve(host: str, port: int) -> list[str]:
 def _parse(addresses: Iterable[str]) -> list[IPAddress]:
     # A link-local IPv6 answer may carry a zone ("fe80::1%eth0"); the zone is irrelevant.
     return [ipaddress.ip_address(address.split("%", 1)[0]) for address in addresses]
+
+
+def default_policy() -> EgressPolicy:
+    return EgressPolicy(tuple(get_settings().http_node_allowed_networks))
+
+
+async def checked_address(
+    host: str, port: int, policy: EgressPolicy, *, resolver: Resolver = resolve
+) -> str:
+    """The address to connect to for ``host``; raises if any of its addresses is refused.
+
+    Connecting to the returned address, not to ``host`` again, keeps a changed DNS
+    answer from slipping past the check.
+    """
+    try:
+        addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            addresses = _parse(await resolver(host, port))
+        except OSError as exc:
+            raise NodeError(f"Cannot resolve {host}: {exc}", kind=ErrorKind.TRANSIENT) from exc
+    if not addresses:
+        raise NodeError(f"Cannot resolve {host}", kind=ErrorKind.TRANSIENT)
+    for address in addresses:
+        if not policy.is_allowed(address):
+            raise BlockedAddressError(host, address)
+    return str(addresses[0])
 
 
 class GuardedTransport(httpx2.AsyncBaseTransport):

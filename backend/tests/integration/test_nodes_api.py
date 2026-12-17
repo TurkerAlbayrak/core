@@ -7,6 +7,7 @@ from httpx2 import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from flowcore.models import User
+from flowcore.modules.nodes.builtin import BUILTIN_NODES
 from tests.factories import make_api_key, make_user, make_workspace
 
 pytestmark = pytest.mark.integration
@@ -26,12 +27,7 @@ async def test_lists_every_builtin_node_with_its_schemas(
 
     assert response.status_code == 200
     nodes = {node["type"]: node for node in response.json()["data"]}
-    assert set(nodes) == {
-        "data.transform",
-        "integration.http_request",
-        "logic.if",
-        "trigger.manual",
-    }
+    assert set(nodes) == {node.type for node in BUILTIN_NODES}
     if_node = nodes["logic.if"]
     assert if_node["category"] == "logic"
     assert if_node["output_ports"] == ["true", "false"]
@@ -43,6 +39,8 @@ async def test_lists_every_builtin_node_with_its_schemas(
         "body",
     ]
     assert nodes["data.transform"]["output_schema"] is None
+    assert nodes["logic.switch"]["dynamic_outputs"] is True
+    assert nodes["logic.if"]["dynamic_outputs"] is False
 
 
 async def test_filters_by_category(api_client: AsyncClient, headers: dict[str, str]) -> None:

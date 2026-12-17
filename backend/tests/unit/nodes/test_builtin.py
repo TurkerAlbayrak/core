@@ -30,6 +30,8 @@ def test_builtin_nodes_are_registered() -> None:
         "logic.switch",
         "logic.filter",
         "logic.merge",
+        "logic.loop",
+        "logic.parallel",
         "data.transform",
         "integration.http_request",
     ]

@@ -7,6 +7,7 @@ from flowcore.modules.nodes.builtin.data.transform import TransformNode
 from flowcore.modules.nodes.builtin.integration.http_request import HttpRequestNode
 from flowcore.modules.nodes.builtin.logic.filter import FilterNode
 from flowcore.modules.nodes.builtin.logic.if_else import IfElseNode
+from flowcore.modules.nodes.builtin.logic.loop import LoopNode, ParallelNode
 from flowcore.modules.nodes.builtin.logic.merge import MergeNode
 from flowcore.modules.nodes.builtin.logic.switch import SwitchNode
 from flowcore.modules.nodes.builtin.trigger.manual import ManualTriggerNode
@@ -17,6 +18,8 @@ BUILTIN_NODES: tuple[type[Node[Any]], ...] = (
     SwitchNode,
     FilterNode,
     MergeNode,
+    LoopNode,
+    ParallelNode,
     TransformNode,
     HttpRequestNode,
 )

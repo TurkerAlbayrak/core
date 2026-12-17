@@ -33,6 +33,8 @@ def test_builtin_nodes_are_registered() -> None:
         "logic.loop",
         "logic.parallel",
         "data.transform",
+        "data.json_parse",
+        "data.csv_parse",
         "integration.http_request",
     ]
     assert all(node_type.type in registry for node_type in BUILTIN_NODES)

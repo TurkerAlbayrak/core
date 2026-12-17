@@ -4,9 +4,9 @@ Operations run in a fixed order: ``rename`` → ``set`` → ``remove`` → ``kee
 """
 
 from copy import deepcopy
-from typing import Annotated, Any
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from flowcore.modules.nodes.base import (
     ErrorKind,
@@ -18,11 +18,7 @@ from flowcore.modules.nodes.base import (
     NodeResult,
     ValidationIssue,
 )
-from flowcore.modules.nodes.paths import MISSING, delete_path, get_path, set_path
-
-FieldPath = Annotated[
-    str, StringConstraints(pattern=r"^[^.]+(\.[^.]+)*$", min_length=1, max_length=200)
-]
+from flowcore.modules.nodes.paths import MISSING, FieldPath, delete_path, get_path, set_path
 
 
 class TransformConfig(BaseModel):

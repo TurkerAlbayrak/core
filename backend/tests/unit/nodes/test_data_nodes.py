@@ -1,4 +1,4 @@
-"""JSON Parser and CSV Parser."""
+"""JSON Parser, CSV Parser, Data Mapper and Data Validator."""
 
 from typing import Any
 
@@ -6,6 +6,11 @@ import pytest
 
 from flowcore.modules.nodes.base import ErrorKind, Item, NodeContext, NodeError
 from flowcore.modules.nodes.builtin.data.csv_parse import CsvParseConfig, CsvParseNode
+from flowcore.modules.nodes.builtin.data.data_mapper import DataMapperConfig, DataMapperNode
+from flowcore.modules.nodes.builtin.data.data_validator import (
+    DataValidatorConfig,
+    DataValidatorNode,
+)
 from flowcore.modules.nodes.builtin.data.json_parse import JsonParseConfig, JsonParseNode
 
 CTX = NodeContext(node_id="n")
@@ -113,3 +118,94 @@ async def test_csv_needs_text() -> None:
 def test_csv_columns_must_be_unique() -> None:
     node = CsvParseNode(CsvParseConfig(columns=["a", "a"]))
     assert [i.code for i in node.validate()] == ["config.duplicate_column"]
+
+
+# --- Data Mapper ----------------------------------------------------------------------
+
+
+async def mapper(items: list[Item], **config: Any) -> list[Item]:
+    node = DataMapperNode(DataMapperConfig.model_validate(config))
+    return (await node.execute(CTX, items)).outputs["main"]
+
+
+async def test_mapper_builds_a_new_shape() -> None:
+    items: list[Item] = [{"user": {"first": "Ada", "id": 1}, "secret": "x"}]
+    mappings = {"name": "user.first", "meta.user_id": "user.id", "email": "user.email"}
+    assert await mapper(items, mappings=mappings) == [{"name": "Ada", "meta": {"user_id": 1}}]
+
+
+async def test_mapper_missing_sources() -> None:
+    items: list[Item] = [{"a": 1}]
+    mappings = {"x": "a", "y": "missing"}
+    assert await mapper(items, mappings=mappings, on_missing="null") == [{"x": 1, "y": None}]
+    assert await mapper(items, mappings=mappings, defaults={"y": 0}) == [{"x": 1, "y": 0}]
+    with pytest.raises(NodeError, match="'missing' is missing"):
+        await mapper(items, mappings=mappings, on_missing="fail")
+
+
+async def test_mapper_can_keep_unmapped_fields() -> None:
+    items: list[Item] = [{"a": {"b": 1}, "c": 2}]
+    result = await mapper(items, mappings={"a.copy": "c"}, keep_unmapped=True)
+    assert result == [{"a": {"b": 1, "copy": 2}, "c": 2}]
+    assert items == [{"a": {"b": 1}, "c": 2}]
+
+
+# --- Data Validator -------------------------------------------------------------------
+
+
+async def validate(items: list[Item], *rules: dict[str, Any]) -> dict[str, list[Item]]:
+    node = DataValidatorNode(DataValidatorConfig.model_validate({"rules": list(rules)}))
+    return (await node.execute(CTX, items)).outputs
+
+
+async def test_validator_routes_items_and_lists_errors() -> None:
+    items: list[Item] = [
+        {"email": "ada@example.com", "age": 36, "tags": ["a"]},
+        {"email": "not-an-email", "age": True, "tags": []},
+        {"age": 7, "tags": ["a", "b", "c"]},
+    ]
+    outputs = await validate(
+        items,
+        {"field": "email", "format": "email"},
+        {"field": "age", "type": "integer", "min": 18},
+        {"field": "tags", "required": False, "min": 1, "max": 2},
+    )
+    assert outputs["valid"] == items[:1]
+    assert [item["_errors"] for item in outputs["invalid"]] == [
+        [
+            {"field": "email", "message": "must be a valid email"},
+            {"field": "age", "message": "must be of type integer"},
+            {"field": "tags", "message": "length must be at least 1"},
+        ],
+        [
+            {"field": "email", "message": "is required"},
+            {"field": "age", "message": "value must be at least 18"},
+            {"field": "tags", "message": "length must be at most 2"},
+        ],
+    ]
+    assert "_errors" not in items[1]
+
+
+@pytest.mark.parametrize(
+    ("rule", "good", "bad"),
+    [
+        ({"type": "number"}, 1.5, "1.5"),
+        ({"type": "boolean"}, False, 0),
+        ({"type": "null"}, None, 0),
+        ({"format": "uuid"}, "6a2f41a3-c54c-fce8-32d2-0324e1c32e22", "6a2f"),
+        ({"format": "date"}, "2026-12-17", "17.12.2026"),
+        ({"format": "date_time"}, "2026-12-17T10:00:00+03:00", "yesterday"),
+        ({"format": "uri"}, "https://example.com/x", "example.com"),
+        ({"enum": ["a", 1]}, 1, "b"),
+        ({"max": 3}, "abc", "abcd"),
+    ],
+)
+async def test_validator_rules(rule: dict[str, Any], good: Any, bad: Any) -> None:
+    outputs = await validate([{"v": good}, {"v": bad}], {"field": "v", **rule})
+    assert outputs["valid"] == [{"v": good}]
+    assert len(outputs["invalid"]) == 1
+
+
+def test_validator_checks_ranges() -> None:
+    config = DataValidatorConfig.model_validate({"rules": [{"field": "a", "min": 5, "max": 1}]})
+    assert [i.code for i in DataValidatorNode(config).validate()] == ["config.invalid_range"]

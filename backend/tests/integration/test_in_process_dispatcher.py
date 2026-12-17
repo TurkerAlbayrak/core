@@ -146,6 +146,49 @@ async def test_max_concurrency_caps_runs_of_a_node_type(
     assert {r.node_id for r in runs if r.status is NodeRunStatus.SUCCEEDED} >= set(branches)
 
 
+async def test_switch_routes_and_merge_joins_by_input_port(
+    committing_sessions: Sessions, dispatcher: InProcessDispatcher
+) -> None:
+    rules = [
+        {"port": "big", "conditions": [{"field": "total", "operator": "gte", "value": 100}]},
+        {"port": "small", "conditions": [{"field": "total", "operator": "lt", "value": 100}]},
+    ]
+    definition = {
+        "nodes": [
+            node("start", "trigger.manual"),
+            node("route", "logic.switch", {"rules": rules, "fallback_port": None}),
+            node("big", "data.transform", {"set": {"size": "big"}}),
+            node("small", "data.transform", {"set": {"size": "small"}}),
+            node("info", "data.transform", {"keep": ["customer"]}),
+            node("join", "logic.merge", {"mode": "by_index"}),
+        ],
+        "edges": [
+            edge("start", "route"),
+            edge("route", "big", "big"),
+            edge("route", "small", "small"),
+            {"from": "big", "to": "join", "to_port": "a"},
+            {"from": "small", "to": "join", "to_port": "a"},
+            edge("start", "info"),
+            {"from": "info", "to": "join", "to_port": "b"},
+        ],
+    }
+    payload = {"total": 250, "customer": "Ada"}
+    execution_id = await create_execution(committing_sessions, definition, payload)
+    dispatcher.submit(execution_id)
+    await asyncio.wait_for(dispatcher.drain(), timeout=5)
+
+    execution, runs = await load(committing_sessions, execution_id)
+    assert execution.status is ExecutionStatus.SUCCEEDED, execution.error
+    assert statuses(runs)["small"] is NodeRunStatus.SKIPPED
+    join = next(r for r in runs if r.node_id == "join")
+    assert join.input is not None
+    assert join.input["ports"] == {"a": [{**payload, "size": "big"}], "b": [{"customer": "Ada"}]}
+    assert join.output == {
+        "ports": {"main": [{**payload, "size": "big"}]},
+        "metadata": {"a": 1, "b": 1},
+    }
+
+
 async def test_cancel_stops_running_nodes_and_ignores_their_results(
     committing_sessions: Sessions, dispatcher: InProcessDispatcher
 ) -> None:

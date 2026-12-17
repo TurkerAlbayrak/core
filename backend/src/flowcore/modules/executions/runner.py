@@ -22,12 +22,15 @@ async def execute_node(started: StartedTask, task: Task) -> TaskOutcome:
             # The saved config was valid, so an expression produced a value of the wrong type.
             raise NodeError(f"Resolved config is invalid: {exc}", kind=ErrorKind.USER) from exc
         context = NodeContext(
-            node_id=task.node_id, execution_id=task.execution_id, attempt=task.attempt
+            node_id=task.node_id,
+            execution_id=task.execution_id,
+            attempt=task.attempt,
+            inputs=started.input.ports or {},
         )
         result = await node.run(
             context, started.input.items, timeout_seconds=started.timeout_seconds
         )
-        return TaskOutcome.succeeded(dump_result(result, started.node_class.output_ports))
+        return TaskOutcome.succeeded(dump_result(result, node.outputs()))
     except Exception as exc:
         if node is not None:
             kind = node.classify_error(exc)

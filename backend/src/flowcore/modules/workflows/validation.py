@@ -28,7 +28,7 @@ from flowcore.modules.expressions import (
     parse,
     variables,
 )
-from flowcore.modules.nodes.base import NodeCategory, ValidationIssue
+from flowcore.modules.nodes.base import Node, NodeCategory, ValidationIssue
 from flowcore.modules.nodes.registry import NodeClass, NodeRegistry
 from flowcore.modules.workflows.definition import EdgeSpec, WorkflowDefinition
 
@@ -68,6 +68,7 @@ class _Checker:
         self.issues: list[ValidationIssue] = []
         self.index: dict[str, int] = {}  # node id → position of its first occurrence
         self.classes: dict[str, NodeClass] = {}  # only nodes whose type is registered
+        self.instances: dict[str, Node[Any]] = {}  # only nodes whose config is valid
         self.edges: dict[int, EdgeSpec] = {}  # edges that passed the edge checks, by position
 
     def add(self, code: str, message: str, path: Path, node_id: str | None = None) -> None:
@@ -122,6 +123,7 @@ class _Checker:
             for issue in _schema_issues(exc, prefix, "node.invalid_config"):
                 self.add(issue.code, issue.message, issue.path, node_id)
             return
+        self.instances[node_id] = instance
         for issue in instance.validate():
             self.add(issue.code, issue.message, (*prefix, *issue.path), node_id)
 
@@ -162,7 +164,13 @@ class _Checker:
         node_class = self.classes.get(node_id)
         if node_class is None:
             return  # unknown type, already reported
-        ports = node_class.output_ports if outgoing else node_class.input_ports
+        if outgoing and node_class.dynamic_outputs:
+            instance = self.instances.get(node_id)
+            if instance is None:
+                return  # its ports depend on a config that is already reported invalid
+            ports = instance.outputs()
+        else:
+            ports = node_class.output_ports if outgoing else node_class.input_ports
         if port in ports:
             return
         if not ports:

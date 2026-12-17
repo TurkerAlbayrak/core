@@ -1,0 +1,137 @@
+"""Starting, listing, inspecting and cancelling executions inside a workspace."""
+
+import uuid
+from typing import Any, Protocol
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from flowcore.core.errors import ConflictError, NotFoundError
+from flowcore.core.logging import get_logger
+from flowcore.core.pagination import CursorParams, Page
+from flowcore.modules.executions import repository
+from flowcore.modules.executions.models import Execution, NodeRun, TriggerType
+from flowcore.modules.executions.state import ExecutionStatus
+from flowcore.modules.workflows import service as workflows
+from flowcore.modules.workspaces.service import Access
+
+logger = get_logger(__name__)
+
+
+class Dispatcher(Protocol):
+    def submit(self, execution_id: uuid.UUID) -> None: ...
+
+    async def cancel(self, execution_id: uuid.UUID) -> bool: ...
+
+
+def _not_found() -> NotFoundError:
+    return NotFoundError("Execution not found", code="execution.not_found")
+
+
+async def execute_workflow(
+    session: AsyncSession,
+    access: Access,
+    workflow_id: uuid.UUID,
+    *,
+    payload: dict[str, Any],
+    idempotency_key: str | None,
+) -> tuple[Execution, bool]:
+    """Record a pending execution of the active version; ``True`` if it is new.
+
+    The same idempotency key with the same request returns the earlier execution, so a
+    client may safely retry; reusing a key for a different request is a conflict.
+    """
+    workflow, version = await workflows.get_workflow(session, access, workflow_id)
+    if version is None:  # pragma: no cover - every workflow is created with a version
+        raise ConflictError("Workflow has no version to run", code="workflow.no_version")
+
+    if idempotency_key is not None:
+        existing = await repository.get_by_idempotency_key(
+            session, access.workspace.id, idempotency_key
+        )
+        if existing is not None:
+            return _replayed(existing, workflow_id, payload), False
+
+    execution = Execution(
+        workspace_id=access.workspace.id,
+        workflow_id=workflow.id,
+        workflow_version_id=version.id,
+        status=ExecutionStatus.PENDING,
+        trigger_type=TriggerType.MANUAL,
+        idempotency_key=idempotency_key,
+        input=payload,
+        created_by=access.actor_id,
+    )
+    session.add(execution)
+    try:
+        await session.commit()
+    except IntegrityError:
+        # A concurrent request with the same key won the race.
+        await session.rollback()
+        if idempotency_key is None:  # pragma: no cover - the only unique key a row can break
+            raise
+        existing = await repository.get_by_idempotency_key(
+            session, access.workspace.id, idempotency_key
+        )
+        if existing is None:  # pragma: no cover - the winner has committed
+            raise
+        return _replayed(existing, workflow_id, payload), False
+    await session.refresh(execution)
+    logger.info("execution_created", execution_id=str(execution.id), version=version.number)
+    return execution, True
+
+
+def _replayed(existing: Execution, workflow_id: uuid.UUID, payload: dict[str, Any]) -> Execution:
+    if existing.workflow_id != workflow_id or existing.input != payload:
+        raise ConflictError(
+            "Idempotency key was already used for a different request",
+            code="conflict.idempotency",
+        )
+    return existing
+
+
+async def list_executions(
+    session: AsyncSession,
+    access: Access,
+    params: CursorParams,
+    *,
+    workflow_id: uuid.UUID | None,
+    status: ExecutionStatus | None,
+) -> Page[Execution]:
+    return await repository.list_executions(
+        session, access.workspace.id, params, workflow_id=workflow_id, status=status
+    )
+
+
+async def get_execution(
+    session: AsyncSession, access: Access, execution_id: uuid.UUID
+) -> Execution:
+    execution = await repository.get_execution(session, access.workspace.id, execution_id)
+    if execution is None:
+        raise _not_found()
+    return execution
+
+
+async def list_node_runs(
+    session: AsyncSession, access: Access, execution_id: uuid.UUID, *, node_id: str | None = None
+) -> list[NodeRun]:
+    """Every attempt, in creation order; only one node's attempts if ``node_id`` is given."""
+    await get_execution(session, access, execution_id)
+    runs = await repository.list_node_runs(session, execution_id)
+    if node_id is None:
+        return runs
+    runs = [run for run in runs if run.node_id == node_id]
+    if not runs:
+        raise NotFoundError("Node has not run in this execution", code="node_run.not_found")
+    return runs
+
+
+async def cancel_execution(
+    session: AsyncSession, access: Access, execution_id: uuid.UUID, dispatcher: Dispatcher
+) -> Execution:
+    execution = await get_execution(session, access, execution_id)
+    if not await dispatcher.cancel(execution.id):
+        raise ConflictError("Execution has already finished", code="execution.finished")
+    await session.refresh(execution)
+    logger.info("execution_cancel_requested", execution_id=str(execution_id))
+    return execution

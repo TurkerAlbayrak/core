@@ -14,7 +14,11 @@ from flowcore.core.logging import configure_logging, get_logger
 from flowcore.core.middleware import RequestIdMiddleware
 from flowcore.core.redis import create_redis, ping_redis
 from flowcore.modules.auth.router import router as auth_router
+from flowcore.modules.executions.dispatcher import InProcessDispatcher
+from flowcore.modules.executions.orchestrator import Orchestrator
+from flowcore.modules.executions.router import router as executions_router
 from flowcore.modules.monitoring.router import router as monitoring_router
+from flowcore.modules.nodes.registry import get_registry
 from flowcore.modules.nodes.router import router as nodes_router
 from flowcore.modules.workflows.router import router as workflows_router
 from flowcore.modules.workspaces.router import router as workspaces_router
@@ -31,6 +35,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.engine = engine
     app.state.sessionmaker = create_sessionmaker(engine)
+    dispatcher = InProcessDispatcher(Orchestrator(app.state.sessionmaker, get_registry()))
+    app.state.dispatcher = dispatcher
     app.state.redis = redis
     app.state.readiness_checks = {
         "database": partial(ping_database, engine),
@@ -40,6 +46,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await dispatcher.aclose()  # before the engine goes away
         await redis.aclose()
         await engine.dispose()
         logger.info("shutdown")
@@ -61,6 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(workspaces_router)
     app.include_router(nodes_router)
     app.include_router(workflows_router)
+    app.include_router(executions_router)
     return app
 
 

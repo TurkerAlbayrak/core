@@ -4,6 +4,11 @@ The first engine: every task is an asyncio task, so independent nodes run concur
 and their outcomes go straight back to the orchestrator. The queue-based dispatcher of
 Phase 3 replaces this class; the orchestrator stays the same. Executions in flight are
 lost if the process stops; recovering them is part of Phase 3.
+
+Cancelling stops only what is safe to stop: a retry delay and the node's own code. The
+orchestrator's transactions always run to the end. Cancelling one halfway, while it
+holds the execution's row lock, can interrupt the driver as it closes the connection;
+the connection then stays open with the lock held and the execution can never advance.
 """
 
 import asyncio
@@ -19,11 +24,18 @@ from flowcore.modules.executions.tasks import Task
 logger = get_logger(__name__)
 
 
+class _InterruptedError(Exception):
+    """A delay or node run was stopped by :meth:`InProcessDispatcher.cancel` or ``aclose``."""
+
+
 class InProcessDispatcher:
     def __init__(self, orchestrator: Orchestrator, *, worker_id: str = "in-process") -> None:
         self.orchestrator = orchestrator
         self.worker_id = worker_id
         self._running: dict[uuid.UUID, set[asyncio.Task[None]]] = {}
+        # The parts of those tasks that cancel() and aclose() may stop.
+        self._interruptible: dict[uuid.UUID, set[asyncio.Task[Any]]] = {}
+        self._closing = False
 
     def submit(self, execution_id: uuid.UUID) -> None:
         """Start a committed, pending execution in the background."""
@@ -36,8 +48,7 @@ class InProcessDispatcher:
     async def cancel(self, execution_id: uuid.UUID) -> bool:
         """Cancel in the database first, then stop the nodes still running."""
         cancelled = await self.orchestrator.cancel(execution_id)
-        for running in list(self._running.get(execution_id, ())):
-            running.cancel()
+        self._interrupt(execution_id)
         return cancelled
 
     async def drain(self) -> None:
@@ -46,10 +57,36 @@ class InProcessDispatcher:
             await asyncio.gather(*pending, return_exceptions=True)
 
     async def aclose(self) -> None:
-        for group in self._running.values():
-            for running in group:
-                running.cancel()
+        """Stop delays and running nodes, then let open transactions finish."""
+        self._closing = True
+        for execution_id in list(self._interruptible):
+            self._interrupt(execution_id)
         await self.drain()
+
+    def _interrupt(self, execution_id: uuid.UUID) -> None:
+        for running in list(self._interruptible.get(execution_id, ())):
+            running.cancel()
+
+    async def _interruptibly[T](self, execution_id: uuid.UUID, work: Coroutine[Any, Any, T]) -> T:
+        """Run ``work`` so that cancel() and aclose() can stop it; raises ``_InterruptedError``."""
+        if self._closing:
+            work.close()
+            raise _InterruptedError
+        inner = asyncio.create_task(work)
+        group = self._interruptible.setdefault(execution_id, set())
+        group.add(inner)
+        try:
+            return await inner
+        except asyncio.CancelledError:
+            inner.cancel()
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():
+                raise  # this task itself is being cancelled, not only the work
+            raise _InterruptedError from None
+        finally:
+            group.discard(inner)
+            if not group and self._interruptible.get(execution_id) is group:
+                del self._interruptible[execution_id]
 
     def _spawn(self, execution_id: uuid.UUID, work: Coroutine[Any, Any, None]) -> None:
         group = self._running.setdefault(execution_id, set())
@@ -73,12 +110,18 @@ class InProcessDispatcher:
     async def _run(self, task: Task) -> None:
         try:
             if task.delay_seconds:
-                await asyncio.sleep(task.delay_seconds)
+                await self._interruptibly(task.execution_id, asyncio.sleep(task.delay_seconds))
+            if self._closing:
+                return
             started = await self.orchestrator.begin(task, worker_id=self.worker_id)
             if started is None:
                 return
-            outcome = await execute_node(started, task)
+            outcome = await self._interruptibly(task.execution_id, execute_node(started, task))
             await self.dispatch(await self.orchestrator.complete(task, outcome))
+        except _InterruptedError:
+            # Cancelled: the database already says so. Shutting down: the node run stays
+            # where it is until the recovery of Phase 3.
+            return
         except Exception as exc:
             logger.exception(
                 "node_task_failed", execution_id=str(task.execution_id), node_id=task.node_id

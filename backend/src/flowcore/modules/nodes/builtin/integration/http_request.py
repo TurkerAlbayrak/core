@@ -1,7 +1,6 @@
 """HTTP Request: calls an external HTTP API and returns the response as one item.
 
-Known gap: the target address is not yet restricted, so a workflow can reach internal
-hosts (SSRF). An allow/deny list for private networks is planned for production hardening.
+Requests only reach public internet addresses; see ``egress.py`` for the SSRF guard.
 """
 
 import json

@@ -40,6 +40,7 @@ def test_builtin_nodes_are_registered() -> None:
         "integration.http_request",
         "integration.postgres",
         "integration.redis",
+        "integration.smtp_email",
     ]
     assert all(node_type.type in registry for node_type in BUILTIN_NODES)
 

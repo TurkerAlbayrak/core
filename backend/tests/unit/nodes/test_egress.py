@@ -199,6 +199,10 @@ async def test_checked_address_resolution_failures_are_transient() -> None:
     [
         ("integration.postgres", {"database": "d", "user": "u", "query": "select 1"}),
         ("integration.redis", {"operation": "get", "key": "k"}),
+        (
+            "integration.smtp_email",
+            {"from_address": "a@b.c", "to": ["d@e.f"], "subject": "s", "security": "none"},
+        ),
     ],
 )
 async def test_network_nodes_are_guarded_by_default(node_type: str, config: dict[str, Any]) -> None:

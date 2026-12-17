@@ -8,7 +8,8 @@ port plus metadata, and is stored in ``node_runs.output`` as::
 A node receives the items of every *active* incoming edge, in edge order. An edge is
 active when its source succeeded and put at least one item on the edge's port, so the
 unselected branch of an If node receives nothing. The trigger receives the execution
-input as its only item.
+input as its only item. A node with several input ports (Merge) also gets its items per
+port, stored as ``ports`` next to ``items``.
 
 Before a node runs, the ``{{ }}`` expressions in its config are resolved against its
 ancestors' results; the items and the resolved config are stored in ``node_runs.input``
@@ -36,9 +37,18 @@ class ExecutionContext:
 class NodeInput:
     items: list[Item]
     config: dict[str, Any]
+    # Items per input port; only kept for nodes with more than one input port.
+    ports: dict[str, list[Item]] | None = None
 
     def dump(self) -> dict[str, Any]:
-        return {"items": self.items, "config": self.config}
+        data: dict[str, Any] = {"items": self.items, "config": self.config}
+        if self.ports is not None:
+            data["ports"] = self.ports
+        return data
+
+    @classmethod
+    def load(cls, data: Mapping[str, Any]) -> "NodeInput":
+        return cls(items=data["items"], config=data["config"], ports=data.get("ports"))
 
 
 def contains_nul(value: Any) -> bool:
@@ -121,6 +131,18 @@ def gather_items(
     return items
 
 
+def gather_ports(
+    dag: CompiledDag, node_id: str, results: Mapping[str, NodeResult]
+) -> dict[str, list[Item]]:
+    """Input items per input port of the node, each port's edges in edge order."""
+    ports: dict[str, list[Item]] = {port: [] for port in dag.nodes[node_id].node_class.input_ports}
+    for edge in dag.incoming[node_id]:
+        source = results.get(edge.source)
+        if source is not None:
+            ports[edge.target_port].extend(source.outputs.get(edge.source_port, []))
+    return ports
+
+
 def has_active_input(dag: CompiledDag, node_id: str, results: Mapping[str, NodeResult]) -> bool:
     """Whether any incoming edge carries items (false means the node is skipped)."""
     return node_id == dag.trigger or any(
@@ -167,7 +189,12 @@ def prepare_input(
     execution: ExecutionContext,
 ) -> NodeInput:
     """Gather a node's items and resolve its config; expression errors are user errors."""
-    items = gather_items(dag, node_id, results, execution)
+    ports: dict[str, list[Item]] | None = None
+    if len(dag.nodes[node_id].node_class.input_ports) > 1:
+        ports = gather_ports(dag, node_id, results)
+        items = [item for port_items in ports.values() for item in port_items]
+    else:
+        items = gather_items(dag, node_id, results, execution)
     scope = build_scope(dag, node_id, results, items, execution)
     try:
         config = render(dag.nodes[node_id].spec.config, scope)
@@ -175,4 +202,4 @@ def prepare_input(
         raise NodeError(
             f"Cannot resolve config of {node_id!r}: {exc}", kind=ErrorKind.USER
         ) from exc
-    return NodeInput(items=items, config=config)
+    return NodeInput(items=items, config=config, ports=ports)

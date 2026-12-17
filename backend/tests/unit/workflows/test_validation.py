@@ -52,9 +52,29 @@ class ShipOrder(_Base):
     input_model = Order
 
 
+class RouteConfig(BaseModel):
+    routes: list[str]
+
+
+class Route(Node[RouteConfig]):
+    """Has one output port per configured route."""
+
+    type = "data.route"
+    category = NodeCategory.DATA
+    title = "Route"
+    config_model = RouteConfig
+    dynamic_outputs = True
+
+    async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult:
+        return NodeResult.main(items)  # pragma: no cover - never executed here
+
+    def outputs(self) -> tuple[str, ...]:
+        return tuple(self.config.routes)
+
+
 def registry() -> NodeRegistry:
     result = NodeRegistry()
-    result.register_all([*BUILTIN_NODES, MakeOrder, MakeInvoice, ShipOrder])
+    result.register_all([*BUILTIN_NODES, MakeOrder, MakeInvoice, ShipOrder, Route])
     return result
 
 
@@ -375,3 +395,20 @@ def test_cycle_skips_reachability_and_expression_checks() -> None:
     )
 
     assert codes(result) == ["workflow.cycle"]
+
+
+def test_configured_output_ports_are_checked() -> None:
+    nodes = [trigger(), {"id": "r", "type": "data.route", "config": {"routes": ["big"]}}]
+    nodes += [transform("a"), transform("b")]
+    edges = [edge("start", "r"), edge("r", "a", from_port="big"), edge("r", "b", from_port="small")]
+    result = check(nodes, edges)
+    assert [(i.code, i.path) for i in result.issues] == [
+        ("edge.unknown_port", ("edges", 2, "from_port")),
+        ("node.not_connected", ("nodes", 3)),  # its only edge is the invalid one
+    ]
+
+
+def test_ports_of_an_invalid_config_are_not_checked() -> None:
+    nodes = [trigger(), {"id": "r", "type": "data.route", "config": {}}, transform("a")]
+    result = check(nodes, [edge("start", "r"), edge("r", "a", from_port="big")])
+    assert codes(result) == ["node.invalid_config"]

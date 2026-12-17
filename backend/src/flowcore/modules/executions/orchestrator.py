@@ -87,7 +87,7 @@ class Orchestrator:
             node = dag.nodes[task.node_id]
             return StartedTask(
                 node_class=node.node_class,
-                input=NodeInput(items=run.input["items"], config=run.input["config"]),
+                input=NodeInput.load(run.input),
                 timeout_seconds=node.spec.timeout_seconds,
             )
 

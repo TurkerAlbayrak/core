@@ -60,10 +60,12 @@ async def execute_workflow(
         payload=body.input if body else {},
         idempotency_key=idempotency_key,
     )
-    if created:
-        await dispatcher.submit(execution.id)
-    else:
+    if not created:
         response.status_code = status.HTTP_200_OK
+    if created or execution.status is ExecutionStatus.PENDING:
+        # A retry submits again: the first submit may have failed after the execution
+        # was committed (queue down). Starting is idempotent, so a duplicate is harmless.
+        await dispatcher.submit(execution.id)
     return Envelope(data=ExecutionOut.model_validate(execution))
 
 

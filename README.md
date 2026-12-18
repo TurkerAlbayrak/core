@@ -355,7 +355,7 @@ Invoke-RestMethod "$wsUrl/executions/$($run.data.id)" -Headers $auth            
 
 | Uç | Davranış |
 |---|---|
-| `POST /workflows/{id}/execute` | Aktif sürümü arka planda çalıştırır, **202** ve `pending` execution döner. `Idempotency-Key` ile aynı istek tekrar gelirse aynı execution **200** ile döner; anahtar farklı bir istekle kullanılırsa **409** `conflict.idempotency`. Yetki: editor ve üstü |
+| `POST /workflows/{id}/execute` | Aktif sürümü arka planda çalıştırır, **202** ve `pending` execution döner. `Idempotency-Key` ile aynı istek tekrar gelirse aynı execution **200** ile döner (execution hâlâ `pending` ise, örneğin ilk istekte kuyruğa iletilemediyse, yeniden başlatılır); anahtar farklı bir istekle kullanılırsa **409** `conflict.idempotency`. Yetki: editor ve üstü |
 | `GET /executions` | Yeniden eskiye, cursor sayfalı; `workflow_id` ve `status` filtresi |
 | `GET /executions/{id}` | Durum, input, hata, zaman damgaları |
 | `GET /executions/{id}/nodes` | Bütün node run'lar (retry denemeleri dahil), veri olmadan |

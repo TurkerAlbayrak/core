@@ -412,3 +412,15 @@ def test_ports_of_an_invalid_config_are_not_checked() -> None:
     nodes = [trigger(), {"id": "r", "type": "data.route", "config": {}}, transform("a")]
     result = check(nodes, [edge("start", "r"), edge("r", "a", from_port="big")])
     assert codes(result) == ["node.invalid_config"]
+
+
+def test_step_expressions_of_a_loop_are_left_to_the_loop() -> None:
+    steps = [{"type": "data.transform", "config": {"set": {"i": "{{ $loop.index }}"}}}]
+    nodes = [trigger(), {"id": "each", "type": "logic.loop", "config": {"steps": steps}}]
+    assert codes(check(nodes, [edge("start", "each")])) == []
+
+    steps[0]["config"] = {"set": {"x": "{{ $node.start.output }}"}}
+    result = check(nodes, [edge("start", "each")])
+    assert [(i.code, i.path) for i in result.issues] == [
+        ("expression.unknown_variable", ("nodes", 1, "config", "steps", 0, "config", "set", "x"))
+    ]

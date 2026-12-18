@@ -18,7 +18,7 @@ from typing import Any
 
 from flowcore.core.logging import get_logger
 from flowcore.modules.executions.orchestrator import Orchestrator
-from flowcore.modules.executions.runner import execute_node
+from flowcore.modules.executions.runner import NodeTypeLimits, execute_node
 from flowcore.modules.executions.tasks import Task
 
 logger = get_logger(__name__)
@@ -36,9 +36,9 @@ class InProcessDispatcher:
         # The parts of those tasks that cancel() and aclose() may stop.
         self._interruptible: dict[uuid.UUID, set[asyncio.Task[Any]]] = {}
         self._closing = False
-        self._limits: dict[str, asyncio.Semaphore] = {}  # per node type with max_concurrency
+        self._limits = NodeTypeLimits(orchestrator.registry)
 
-    def submit(self, execution_id: uuid.UUID) -> None:
+    async def submit(self, execution_id: uuid.UUID) -> None:
         """Start a committed, pending execution in the background."""
         self._spawn(execution_id, self._start(execution_id))
 
@@ -101,28 +101,12 @@ class InProcessDispatcher:
 
         running.add_done_callback(forget)
 
-    def _limit(self, task: Task) -> asyncio.Semaphore | None:
-        """The semaphore that caps concurrent runs of the task's node type, if any.
-
-        The task waits for a slot while still queued, so its timeout only starts once
-        it actually runs.
-        """
-        if task.node_type is None:
-            return None
-        node_class = self.orchestrator.registry.get(task.node_type)
-        if node_class is None or node_class.max_concurrency is None:
-            return None
-        limit = self._limits.get(task.node_type)
-        if limit is None:
-            limit = self._limits[task.node_type] = asyncio.Semaphore(node_class.max_concurrency)
-        return limit
-
     async def _start(self, execution_id: uuid.UUID) -> None:
         try:
             await self.dispatch(await self.orchestrator.start(execution_id))
         except Exception as exc:
             logger.exception("execution_start_failed", execution_id=str(execution_id))
-            await self._abort(execution_id, f"Could not start the execution: {_describe(exc)}")
+            await self._abort(execution_id, f"Could not start the execution: {describe_error(exc)}")
 
     async def _run(self, task: Task) -> None:
         try:
@@ -130,7 +114,7 @@ class InProcessDispatcher:
                 await self._interruptibly(task.execution_id, asyncio.sleep(task.delay_seconds))
             if self._closing:
                 return
-            limit = self._limit(task)
+            limit = self._limits.get(task)
             if limit is not None:
                 # Waiting for a slot holds nothing, so it may be interrupted too.
                 await self._interruptibly(task.execution_id, limit.acquire())
@@ -151,7 +135,7 @@ class InProcessDispatcher:
             logger.exception(
                 "node_task_failed", execution_id=str(task.execution_id), node_id=task.node_id
             )
-            message = f"Could not record the outcome of {task.node_id!r}: {_describe(exc)}"
+            message = f"Could not record the outcome of {task.node_id!r}: {describe_error(exc)}"
             await self._abort(task.execution_id, message, task=task)
 
     async def _abort(
@@ -168,7 +152,8 @@ class InProcessDispatcher:
             logger.exception("execution_abort_failed", execution_id=str(execution_id))
 
 
-def _describe(exc: Exception) -> str:
+def describe_error(exc: Exception) -> str:
+    """A short, single-line summary of an engine error for an execution's error message."""
     # Driver errors can be long and quote the offending value; the log has the full text.
     text = str(exc).splitlines()[0] if str(exc) else ""
     return f"{type(exc).__name__}: {text[:200]}".rstrip(": ").replace("\x00", "\\u0000")

@@ -21,8 +21,12 @@ class MemoryQueue:
         self.reads: list[int] = []
         self.groups: list[tuple[str, str]] = []
         self.fail_reads = 0
+        self.fail_groups = 0
 
     async def ensure_group(self, stream: str, group: str) -> None:
+        if self.fail_groups:
+            self.fail_groups -= 1
+            raise ConnectionError("redis is down")
         self.groups.append((stream, group))
 
     async def publish(self, stream: str, message: Message) -> str:
@@ -129,6 +133,21 @@ async def test_keeps_reading_after_the_queue_fails(monkeypatch: pytest.MonkeyPat
 
     assert queue.acked == ["0"]
     assert len(queue.reads) >= 3
+
+
+async def test_keeps_trying_to_create_the_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(consumer_module, "RETRY_DELAY_SECONDS", 0.01)
+    queue = MemoryQueue([{"n": "1"}])
+    queue.fail_groups = 2
+    done = asyncio.Event()
+
+    async def handler(delivery: Delivery) -> None:
+        done.set()
+
+    await run_until(make(queue, handler), done)
+
+    assert queue.groups == [("s", "g")]  # created once, then only read
+    assert queue.acked == ["0"]
 
 
 async def test_stop_interrupts_the_wait_after_a_failed_read() -> None:

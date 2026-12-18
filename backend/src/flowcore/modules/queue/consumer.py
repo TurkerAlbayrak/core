@@ -55,8 +55,8 @@ class Consumer:
 
     async def run(self) -> None:
         """Read and handle messages until :meth:`stop`; handlers may still be running."""
-        await self.queue.ensure_group(self.stream, self.group)
         stopped = asyncio.ensure_future(self._stopping.wait())
+        has_group = False
         try:
             while not self._stopping.is_set():
                 free = self._concurrency - len(self._running)
@@ -64,10 +64,14 @@ class Consumer:
                     await asyncio.wait({*self._running, stopped}, return_when="FIRST_COMPLETED")
                     continue
                 try:
+                    if not has_group:
+                        await self.queue.ensure_group(self.stream, self.group)
+                        has_group = True
                     deliveries = await self.queue.consume(
                         self.stream, self.group, self.name, count=free, block_ms=self._block_ms
                     )
                 except Exception:
+                    # E.g. Redis is down, also at startup: keep trying until stopped.
                     logger.exception("queue_read_failed", stream=self.stream, consumer=self.name)
                     with contextlib.suppress(TimeoutError):
                         await asyncio.wait_for(asyncio.shield(stopped), RETRY_DELAY_SECONDS)

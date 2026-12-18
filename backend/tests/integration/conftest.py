@@ -7,6 +7,7 @@ so tests never see each other's data and need no cleanup.
 """
 
 import asyncio
+import uuid
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
+from redis.asyncio import Redis
 from sqlalchemy import URL, make_url, pool, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -25,6 +27,7 @@ from sqlalchemy.ext.asyncio import (
 
 from flowcore.config import Environment, Settings
 from flowcore.core.deps import get_session
+from flowcore.core.redis import create_redis
 from flowcore.core.security import create_access_token
 from flowcore.main import create_app
 from flowcore.models import Base, User
@@ -105,6 +108,28 @@ async def committing_sessions(
     tables = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
     async with engine.begin() as connection:
         await connection.execute(text(f"TRUNCATE {tables} CASCADE"))
+
+
+@pytest.fixture
+async def redis() -> AsyncIterator[Redis]:
+    # Longer than any block_ms a test passes to a blocking read.
+    client = create_redis(Settings(environment=Environment.TEST).redis_url, timeout_seconds=10)
+    yield client
+    await client.aclose()
+
+
+@pytest.fixture
+async def key_prefix(redis: Redis) -> AsyncIterator[str]:
+    """A namespace for the test's Redis keys; they are deleted afterwards.
+
+    Tests share one Redis database with each other and with a local dev stack, so every
+    key a test creates starts with this prefix.
+    """
+    prefix = f"fc-test:{uuid.uuid4().hex[:12]}"
+    yield prefix
+    keys = [key async for key in redis.scan_iter(match=f"{prefix}:*")]
+    if keys:
+        await redis.delete(*keys)
 
 
 async def wait_until_blocked(engine: AsyncEngine, count: int = 1) -> None:

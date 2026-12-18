@@ -3,6 +3,8 @@ x-backend-env: &backend-env
   FLOWCORE_LOG_LEVEL: ${FLOWCORE_LOG_LEVEL:-INFO}
   FLOWCORE_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-flowcore}:${POSTGRES_PASSWORD:-flowcore}@postgres:5432/${POSTGRES_DB:-flowcore}
   FLOWCORE_REDIS_URL: redis://redis:6379/0
+  # The API queues node tasks; worker services run them.
+  FLOWCORE_EXECUTION_MODE: queue
 
 services:
   postgres:
@@ -61,6 +63,22 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+
+  # Runs node tasks from the queue. Scale with `docker compose up --scale worker=3`.
+  worker:
+    build:
+      context: ../backend
+    command: ["python", "-m", "flowcore.worker"]
+    environment:
+      <<: *backend-env
+      FLOWCORE_WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-10}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    # Matches the shutdown grace period (30 s by default) plus time to close cleanly.
+    stop_grace_period: 40s
 
 volumes:
   postgres-data:

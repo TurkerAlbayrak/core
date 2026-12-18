@@ -9,6 +9,7 @@ import asyncio
 import builtins
 import uuid
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, ClassVar
@@ -71,6 +72,9 @@ class NodeContext:
     node_id: str
     execution_id: uuid.UUID | None = None
     attempt: int = 1
+    # Items per input port. Filled for nodes with more than one input port; the items
+    # passed to ``execute`` are then these lists joined in port order.
+    inputs: Mapping[str, list[Item]] = field(default_factory=dict)
     logger: Any = field(default_factory=lambda: structlog.get_logger("flowcore.nodes"))
 
 
@@ -104,7 +108,12 @@ class Node[ConfigT: BaseModel](ABC):
     output_model: ClassVar[builtins.type[BaseModel] | None] = None
     input_ports: ClassVar[tuple[str, ...]] = (MAIN_PORT,)
     output_ports: ClassVar[tuple[str, ...]] = (MAIN_PORT,)
+    # True when the configured node decides its output ports (see :meth:`outputs`).
+    dynamic_outputs: ClassVar[bool] = False
     default_timeout_seconds: ClassVar[float] = 60
+    # How many runs of this node type one dispatcher executes at once; ``None`` means
+    # no limit beyond the dispatcher's own. Protects slow or rate-limited services.
+    max_concurrency: ClassVar[int | None] = None
     long_running: ClassVar[bool] = False  # routed to the long-running worker pool
 
     def __init__(self, config: ConfigT) -> None:
@@ -119,6 +128,14 @@ class Node[ConfigT: BaseModel](ABC):
     def validate(self) -> list[ValidationIssue]:
         """Checks beyond the config schema (rules that span several fields)."""
         return []
+
+    def outputs(self) -> tuple[str, ...]:
+        """Output ports of this configured node.
+
+        The class's ``output_ports`` unless ``dynamic_outputs`` is set, in which case the
+        subclass derives them from its config (a Switch has one port per rule).
+        """
+        return self.output_ports
 
     @abstractmethod
     async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult: ...

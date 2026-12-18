@@ -18,7 +18,16 @@ from flowcore.modules.executions.data import (
     prepare_input,
     primary_items,
 )
-from flowcore.modules.nodes.base import ErrorKind, NodeContext, NodeError, NodeResult
+from flowcore.modules.nodes.base import (
+    EmptyConfig,
+    ErrorKind,
+    Item,
+    Node,
+    NodeCategory,
+    NodeContext,
+    NodeError,
+    NodeResult,
+)
 from flowcore.modules.nodes.builtin import BUILTIN_NODES
 from flowcore.modules.nodes.registry import NodeRegistry
 
@@ -233,3 +242,51 @@ def test_expression_errors_are_user_errors(dag: CompiledDag) -> None:
         prepare_input(dag, "paid", done, EXECUTION)
 
     assert info.value.kind is ErrorKind.USER
+
+
+class _TwoInputNode(Node[EmptyConfig]):
+    type = "data.test_two_inputs"
+    category = NodeCategory.DATA
+    title = "Two inputs"
+    input_ports = ("a", "b")
+
+    async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult:
+        return NodeResult.main(items)  # pragma: no cover - never executed here
+
+
+def test_a_node_with_several_input_ports_gets_items_per_port() -> None:
+    registry = NodeRegistry()
+    registry.register_all([*BUILTIN_NODES, _TwoInputNode])
+    dag = compile_dag(
+        {
+            "nodes": [
+                {"id": "start", "type": "trigger.manual"},
+                {"id": "left", "type": "data.transform", "config": {"set": {"x": 1}}},
+                {"id": "right", "type": "data.transform", "config": {"set": {"x": 2}}},
+                {"id": "join", "type": "data.test_two_inputs"},
+            ],
+            "edges": [
+                {"from": "start", "to": "left"},
+                {"from": "start", "to": "right"},
+                {"from": "right", "to": "join", "to_port": "b"},
+                {"from": "left", "to": "join", "to_port": "a"},
+            ],
+        },
+        registry,
+    )
+    done = results(
+        start={"main": [{}]}, left={"main": [{"x": 1}]}, right={"main": [{"x": 2}, {"x": 3}]}
+    )
+
+    node_input = prepare_input(dag, "join", done, EXECUTION)
+
+    assert node_input.ports == {"a": [{"x": 1}], "b": [{"x": 2}, {"x": 3}]}
+    assert node_input.items == [{"x": 1}, {"x": 2}, {"x": 3}]  # in port order
+    assert NodeInput.load(node_input.dump()) == node_input
+
+
+def test_ports_are_left_out_for_a_single_input_port(dag: CompiledDag) -> None:
+    node_input = prepare_input(dag, "unpaid", results(start={"main": [{}]}), EXECUTION)
+    assert node_input.ports is None
+    assert "ports" not in node_input.dump()
+    assert NodeInput.load(node_input.dump()) == node_input

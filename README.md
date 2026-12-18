@@ -360,7 +360,7 @@ Invoke-RestMethod "$wsUrl/executions/$($run.data.id)" -Headers $auth            
 | `GET /executions/{id}` | Durum, input, hata, zaman damgaları |
 | `GET /executions/{id}/nodes` | Bütün node run'lar (retry denemeleri dahil), veri olmadan |
 | `GET /executions/{id}/nodes/{node_id}` | O node'un her denemesi; çözülmüş input, output ve hata ile |
-| `POST /executions/{id}/cancel` | Bitmemiş execution'ı iptal eder, çalışan node'ları durdurur; bitmişse **409** `execution.finished` |
+| `POST /executions/{id}/cancel` | Bitmemiş execution'ı iptal eder; bekleyen node'lar `cancelled` olur. Çalışan node'lar yalnızca `in_process` modunda durdurulur, kuyruk modunda worker'da sonuna kadar çalışır ve sonucu yok sayılır. Bitmişse **409** `execution.finished` |
 
 ### Execution engine çekirdeği
 
@@ -393,10 +393,10 @@ $env:FLOWCORE_EXECUTION_MODE = "queue"; uv run python -m flowcore.worker
 |---|---|
 | Akış | API execution'ı kaydedip `fc:control`'e `execution.start` yazar. Orchestrator (API süreçleri, `orchestrators` grubu) başlatır ve hazır node'ları `fc:tasks:default`'a koyar. Worker (`workers` grubu) node run'ı `running` yapar, node'u çalıştırır, sonucu `fc:results`'a yazar; orchestrator sonucu kaydedip sıradakileri kuyruğa alır |
 | Mesajlar | Yalnızca kimlik ve sonuç taşır (`execution_id`, `node_id`, `attempt`, `node_type`, sonuçta `outcome` JSON). Çözülmüş input, node ayarı ve durum DB'den okunur; doğruluk kaynağı DB'dir. Okunamayan mesaj loglanıp ack'lenir, okuyanı durdurmaz |
-| Teslim | At-least-once (ADR-0003): mesaj işi bitip commit edildikten (ve doğurduğu görevler yayımlandıktan) sonra ack'lenir. Tekrar gelen görev `queued` olmadığı için atlanır, tekrar gelen sonuç `handled_at` dolu olduğu için yok sayılır. Stream'ler `MAXLEN ~ 100000` ile kırpılır |
+| Teslim | At-least-once (ADR-0003): mesaj işi bitip commit edildikten (ve doğurduğu görevler yayımlandıktan) sonra ack'lenir. Tekrar gelen görev `queued` olmadığı için atlanır, tekrar gelen sonuç `handled_at` dolu olduğu için yok sayılır. Stream'ler `MAXLEN ~ 100000` ile kırpılır; sınır aşılırsa okunmamış girdiler de silinir, sınıra ulaşan stream `stream_at_max_length` uyarısı loglar |
 | Worker | `FLOWCORE_WORKER_CONCURRENCY` (varsayılan 10) kadar görevi aynı anda çalıştırır; yalnızca boş slot sayısı kadar mesaj okur, böylece meşgul worker iş biriktirmez ve iş boştaki worker'lara gider. `node_runs.worker_id` = `host:pid` |
 | Kapanış | SIGTERM/SIGINT: yeni görev alınmaz, çalışan node'lara `FLOWCORE_WORKER_SHUTDOWN_GRACE_SECONDS` (30 sn) verilir, sonra yalnızca node kodu kesilir; transaction'lar yarıda bırakılmaz. Compose `stop_grace_period: 40s` |
-| İptal | DB'de hemen iptal edilir; worker'da hâlâ çalışan node bitince sonucu yok sayılır |
+| İptal | DB'de hemen iptal edilir; worker'da hâlâ çalışan node durdurulmaz, bitince sonucu yok sayılır (yan etkisi, örneğin HTTP isteği, gerçekleşir). Worker'a iptal sinyali (`fc:cancel:{execution_id}`) henüz yok |
 | Bilinen eksikler | Retry gecikmesi şimdilik orchestrator sürecinde bir zamanlayıcı (Gün 10: `fc:delayed`, DLQ). Commit ile yayımlama arasında süreç ölürse node run `queued` kalır; kesilen worker'ın görevi pending kalır (Gün 11: kurtarma). Öncelikli kuyruk ve uzun iş havuzu Gün 11 |
 
 ---

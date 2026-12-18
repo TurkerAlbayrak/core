@@ -33,7 +33,7 @@ class TaskQueue(Protocol):
 | `fc:lock:scheduler` | String (SET NX PX) | — | Scheduler lider kilidi |
 | `fc:events:{workspace_id}` | Pub/Sub | — | UI olayları |
 
-Stream'ler `MAXLEN ~ 100000` ile sınırlanır (ack'lenmiş eski girdiler kırpılır; doğruluk kaynağı DB'dir).
+Stream'ler `MAXLEN ~ 100000` ile sınırlanır. Bu sınır yalnızca Redis belleğini korur: aşıldığında en eski girdiler, okunmamış ya da ack'lenmemiş olsalar bile kırpılır. Sınır beklenen birikimin çok üstünde tutulur; stream sınıra ulaşınca `stream_at_max_length` uyarısı loglanır (stream başına dakikada en fazla bir kez).
 
 ## Worker yaşam döngüsü
 

@@ -2,6 +2,7 @@
 
 import pytest
 from redis.asyncio import Redis
+from structlog.testing import capture_logs
 
 from flowcore.modules.queue.redis_streams import RedisStreamsQueue
 
@@ -70,14 +71,21 @@ async def test_each_group_gets_every_message(queue: RedisStreamsQueue, key_prefi
         assert [d.message for d in deliveries] == [{"n": "1"}]
 
 
-async def test_streams_are_trimmed_to_their_maximum_length(redis: Redis, key_prefix: str) -> None:
+async def test_trimming_drops_unread_entries_and_warns(redis: Redis, key_prefix: str) -> None:
     queue = RedisStreamsQueue(redis, max_length=10)
     stream = f"{key_prefix}:tasks"
-    for n in range(500):
-        await queue.publish(stream, {"n": str(n)})
+    await queue.ensure_group(stream, "workers")
+    with capture_logs() as logs:
+        for n in range(500):
+            await queue.publish(stream, {"n": str(n)})
 
     # Approximate trimming removes whole internal nodes, so the length stays near the cap.
     assert await redis.xlen(stream) < 500
+    deliveries = await queue.consume(stream, "workers", "w1", count=500, block_ms=100)
+    assert deliveries[0].message["n"] != "0"  # trimmed although nobody had read it
+    warnings = [log for log in logs if log["event"] == "stream_at_max_length"]
+    assert len(warnings) == 1  # throttled
+    assert warnings[0]["stream"] == stream
 
 
 @pytest.mark.parametrize(("count", "block_ms"), [(0, 100), (1, 0)])

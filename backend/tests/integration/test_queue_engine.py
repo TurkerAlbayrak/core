@@ -1,0 +1,245 @@
+"""The distributed engine: an orchestrator and several workers talking over Redis Streams.
+
+Everything runs in the test's event loop, but only through the queue and the database,
+exactly as separate processes would.
+"""
+
+import asyncio
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import ClassVar
+
+import pytest
+from redis.asyncio import Redis
+
+from flowcore.models import Execution
+from flowcore.modules.executions.messages import ORCHESTRATORS, WORKERS, Streams
+from flowcore.modules.executions.orchestrator import Orchestrator
+from flowcore.modules.executions.queue_dispatcher import QueueDispatcher
+from flowcore.modules.executions.state import EXECUTION_TERMINAL, ExecutionStatus, NodeRunStatus
+from flowcore.modules.executions.worker import Worker
+from flowcore.modules.nodes.base import (
+    EmptyConfig,
+    ErrorKind,
+    Item,
+    Node,
+    NodeCategory,
+    NodeContext,
+    NodeError,
+    NodeResult,
+)
+from flowcore.modules.nodes.builtin import BUILTIN_NODES
+from flowcore.modules.nodes.registry import NodeRegistry
+from flowcore.modules.queue.redis_streams import RedisStreamsQueue
+from tests.engine import Sessions, create_execution, edge, load, node, statuses
+
+pytestmark = pytest.mark.integration
+
+
+class _TestNode(Node[EmptyConfig]):
+    category = NodeCategory.DATA
+    title = "Test"
+    default_timeout_seconds = 5
+
+
+class BarrierNode(_TestNode):
+    """Succeeds only if ``parties`` copies of it run at the same time."""
+
+    type = "data.test_barrier"
+    barrier: ClassVar[asyncio.Barrier]
+
+    async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult:
+        async with asyncio.timeout(3):
+            await self.barrier.wait()
+        return NodeResult.main([{"node": ctx.node_id}])
+
+
+class FlakyNode(_TestNode):
+    """Fails with a transient error on its first attempt."""
+
+    type = "data.test_flaky"
+
+    async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult:
+        if ctx.attempt == 1:
+            raise NodeError("upstream unavailable", kind=ErrorKind.TRANSIENT)
+        return NodeResult.main([{"attempt": ctx.attempt}])
+
+
+class BlockingNode(_TestNode):
+    type = "data.test_blocking"
+    started: ClassVar[asyncio.Event]
+
+    async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult:
+        self.started.set()
+        await asyncio.Event().wait()  # until cancelled
+        raise AssertionError  # pragma: no cover
+
+
+type StartWorker = Callable[..., Awaitable[Worker]]
+
+
+@pytest.fixture
+def streams(key_prefix: str) -> Streams:
+    return Streams(key_prefix)
+
+
+@pytest.fixture
+def orchestrator(committing_sessions: Sessions) -> Orchestrator:
+    registry = NodeRegistry()
+    registry.register_all([*BUILTIN_NODES, BarrierNode, FlakyNode, BlockingNode])
+    return Orchestrator(committing_sessions, registry)
+
+
+@pytest.fixture
+async def dispatcher(
+    orchestrator: Orchestrator, redis: Redis, streams: Streams
+) -> AsyncIterator[QueueDispatcher]:
+    dispatcher = QueueDispatcher(
+        orchestrator, RedisStreamsQueue(redis), name="api-1", streams=streams, block_ms=50
+    )
+    running = asyncio.create_task(dispatcher.run())
+    yield dispatcher
+    await dispatcher.aclose()
+    await running
+
+
+@pytest.fixture
+async def start_worker(
+    orchestrator: Orchestrator, redis: Redis, streams: Streams
+) -> AsyncIterator[StartWorker]:
+    started: list[tuple[Worker, asyncio.Task[None]]] = []
+
+    async def start(worker_id: str, *, concurrency: int = 10) -> Worker:
+        worker = Worker(
+            orchestrator,
+            RedisStreamsQueue(redis),
+            worker_id=worker_id,
+            streams=streams,
+            concurrency=concurrency,
+            block_ms=50,
+        )
+        started.append((worker, asyncio.create_task(worker.run())))
+        return worker
+
+    yield start
+    for worker, running in started:
+        await worker.aclose(grace_seconds=0.1)
+        await running
+
+
+async def wait_until_finished(sessions: Sessions, execution_id: uuid.UUID) -> Execution:
+    for _ in range(500):
+        execution, _ = await load(sessions, execution_id)
+        if execution.status in EXECUTION_TERMINAL:
+            return execution
+        await asyncio.sleep(0.02)
+    raise AssertionError("The execution did not finish within 10 s")
+
+
+async def test_tasks_are_spread_over_several_workers(
+    committing_sessions: Sessions, dispatcher: QueueDispatcher, start_worker: StartWorker
+) -> None:
+    # Each worker runs one task at a time, so both barrier nodes can only meet if the
+    # two workers run one each.
+    BarrierNode.barrier = asyncio.Barrier(2)
+    await start_worker("worker-a", concurrency=1)
+    await start_worker("worker-b", concurrency=1)
+    definition = {
+        "nodes": [
+            node("start", "trigger.manual"),
+            node("left", "data.test_barrier"),
+            node("right", "data.test_barrier"),
+            node("join", "data.transform", {"set": {"joined": True}}),
+        ],
+        "edges": [
+            edge("start", "left"),
+            edge("start", "right"),
+            edge("left", "join"),
+            edge("right", "join"),
+        ],
+    }
+    execution_id = await create_execution(committing_sessions, definition, {"order": 7})
+    await dispatcher.submit(execution_id)
+
+    execution = await wait_until_finished(committing_sessions, execution_id)
+
+    assert execution.status is ExecutionStatus.SUCCEEDED, execution.error
+    _, runs = await load(committing_sessions, execution_id)
+    workers = {run.node_id: run.worker_id for run in runs}
+    assert {workers["left"], workers["right"]} == {"worker-a", "worker-b"}
+    join = next(run for run in runs if run.node_id == "join")
+    assert join.input is not None
+    assert join.input["items"] == [{"node": "left"}, {"node": "right"}]
+
+
+async def test_a_retry_goes_back_through_the_queue(
+    committing_sessions: Sessions, dispatcher: QueueDispatcher, start_worker: StartWorker
+) -> None:
+    await start_worker("worker-a")
+    retry = {"max_attempts": 2, "backoff": "fixed", "delay_seconds": 0.05}
+    definition = {
+        "nodes": [node("start", "trigger.manual"), node("call", "data.test_flaky", retry=retry)],
+        "edges": [edge("start", "call")],
+    }
+    execution_id = await create_execution(committing_sessions, definition)
+    await dispatcher.submit(execution_id)
+
+    execution = await wait_until_finished(committing_sessions, execution_id)
+
+    assert execution.status is ExecutionStatus.SUCCEEDED, execution.error
+    _, runs = await load(committing_sessions, execution_id)
+    calls = [(run.attempt, run.status) for run in runs if run.node_id == "call"]
+    assert calls == [(1, NodeRunStatus.FAILED), (2, NodeRunStatus.SUCCEEDED)]
+
+
+async def test_cancel_ignores_the_result_of_a_node_still_running(
+    committing_sessions: Sessions, dispatcher: QueueDispatcher, start_worker: StartWorker
+) -> None:
+    BlockingNode.started = asyncio.Event()
+    worker = await start_worker("worker-a")
+    definition = {
+        "nodes": [node("start", "trigger.manual"), node("wait", "data.test_blocking")],
+        "edges": [edge("start", "wait")],
+    }
+    execution_id = await create_execution(committing_sessions, definition)
+    await dispatcher.submit(execution_id)
+    await asyncio.wait_for(BlockingNode.started.wait(), timeout=5)
+
+    assert await dispatcher.cancel(execution_id) is True
+    await worker.aclose(grace_seconds=0.05)  # interrupts the node
+
+    execution, runs = await load(committing_sessions, execution_id)
+    assert execution.status is ExecutionStatus.CANCELLED
+    assert statuses(runs) == {"start": NodeRunStatus.SUCCEEDED, "wait": NodeRunStatus.CANCELLED}
+
+
+async def test_unreadable_messages_are_dropped_without_stopping_anyone(
+    committing_sessions: Sessions,
+    dispatcher: QueueDispatcher,
+    start_worker: StartWorker,
+    redis: Redis,
+    streams: Streams,
+) -> None:
+    await start_worker("worker-a")
+    queue = RedisStreamsQueue(redis)
+    await queue.publish(streams.control, {"type": "execution.start", "execution_id": "?"})
+    await queue.publish(streams.tasks, {"node_id": "x"})
+    await queue.publish(streams.results, {"node_id": "x", "attempt": "1"})
+
+    definition = {"nodes": [node("start", "trigger.manual")], "edges": []}
+    execution_id = await create_execution(committing_sessions, definition)
+    await dispatcher.submit(execution_id)
+    execution = await wait_until_finished(committing_sessions, execution_id)
+
+    assert execution.status is ExecutionStatus.SUCCEEDED
+    for stream, group in [
+        (streams.control, ORCHESTRATORS),
+        (streams.tasks, WORKERS),
+        (streams.results, ORCHESTRATORS),
+    ]:
+        for _ in range(100):  # the last ack may follow the final commit by a moment
+            if (await redis.xpending(stream, group))["pending"] == 0:
+                break
+            await asyncio.sleep(0.02)
+        else:
+            raise AssertionError(f"Messages left pending on {stream}")

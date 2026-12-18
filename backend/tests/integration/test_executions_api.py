@@ -1,5 +1,6 @@
 """Execution endpoints, end to end: requests commit and the engine runs in the test loop."""
 
+import contextlib
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -183,6 +184,42 @@ async def test_idempotency_key_returns_the_same_execution(
     assert other.json()["error"]["code"] == "conflict.idempotency"
     listed = (await client.get(f"{base}/executions", headers=owner)).json()["data"]
     assert len(listed) == 1
+
+
+async def test_retry_submits_an_execution_left_pending_by_a_failed_submit(
+    client: AsyncClient,
+    dispatcher: InProcessDispatcher,
+    base: str,
+    owner: dict[str, str],
+    workflow_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_submit = dispatcher.submit
+    submitted: list[uuid.UUID] = []
+
+    async def submit_after_an_outage(execution_id: uuid.UUID) -> None:
+        submitted.append(execution_id)
+        if len(submitted) == 1:
+            raise ConnectionError("queue unreachable")
+        await real_submit(execution_id)
+
+    monkeypatch.setattr(dispatcher, "submit", submit_after_an_outage)
+    keyed = owner | {"Idempotency-Key": "order-7"}
+
+    with contextlib.suppress(ConnectionError):  # the API answers 500
+        await execute(client, base, workflow_id, keyed)
+    [pending] = (await client.get(f"{base}/executions", headers=owner)).json()["data"]
+    assert pending["status"] == "pending"
+
+    retried = await execute(client, base, workflow_id, keyed)
+    await dispatcher.drain()
+    assert retried.status_code == 200
+    assert retried.json()["data"]["id"] == pending["id"]
+    url = f"{base}/executions/{pending['id']}"
+    assert (await client.get(url, headers=owner)).json()["data"]["status"] == "succeeded"
+
+    await execute(client, base, workflow_id, keyed)
+    assert len(submitted) == 2  # a started execution is not submitted again
 
 
 async def test_list_filters_by_workflow_and_status(

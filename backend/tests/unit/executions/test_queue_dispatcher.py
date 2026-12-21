@@ -1,6 +1,7 @@
 """How the queue dispatcher reacts when the orchestrator fails, with stand-ins for both."""
 
 import asyncio
+import time
 import uuid
 from collections import defaultdict, deque
 from typing import Any, cast
@@ -21,6 +22,8 @@ class StreamsInMemory:
         self.waiting: defaultdict[str, deque[Delivery]] = defaultdict(deque)
         self.published: defaultdict[str, list[Message]] = defaultdict(list)
         self.acked: list[tuple[str, str]] = []
+        # Per delayed set: (due time, stream, message).
+        self.delayed: defaultdict[str, list[tuple[float, str, Message]]] = defaultdict(list)
 
     async def ensure_group(self, stream: str, group: str) -> None:
         pass
@@ -42,6 +45,19 @@ class StreamsInMemory:
 
     async def ack(self, stream: str, group: str, delivery_id: str) -> None:
         self.acked.append((stream, delivery_id))
+
+    async def schedule(
+        self, delayed: str, stream: str, message: Message, *, delay_seconds: float
+    ) -> None:
+        self.delayed[delayed].append((time.monotonic() + delay_seconds, stream, message))
+
+    async def publish_due(self, delayed: str, *, limit: int) -> int:
+        now = time.monotonic()
+        due = [entry for entry in self.delayed[delayed] if entry[0] <= now][:limit]
+        for entry in due:
+            self.delayed[delayed].remove(entry)
+            await self.publish(entry[1], entry[2])
+        return len(due)
 
 
 class FailingOrchestrator:
@@ -70,7 +86,13 @@ async def run_briefly(dispatcher: QueueDispatcher) -> None:
 
 def make(orchestrator: FailingOrchestrator) -> tuple[QueueDispatcher, StreamsInMemory]:
     queue = StreamsInMemory()
-    dispatcher = QueueDispatcher(cast(Orchestrator, orchestrator), queue, name="api", block_ms=5)
+    dispatcher = QueueDispatcher(
+        cast(Orchestrator, orchestrator),
+        queue,
+        name="api",
+        block_ms=5,
+        delayed_poll_seconds=0.005,
+    )
     return dispatcher, queue
 
 
@@ -115,14 +137,36 @@ async def test_the_message_stays_pending_when_even_the_abort_fails() -> None:
     assert queue.acked == []  # delivered again once recovery claims it
 
 
-async def test_delayed_tasks_are_published_after_their_delay_or_not_at_all() -> None:
+async def test_delayed_tasks_wait_in_the_queue_not_in_the_process() -> None:
     dispatcher, queue = make(FailingOrchestrator())
     soon = Task(EXECUTION, "soon", 2, delay_seconds=0.01)
     late = Task(EXECUTION, "late", 2, delay_seconds=60)
 
     await dispatcher.dispatch([soon, late, Task(EXECUTION, "now", 1)])
-    await asyncio.sleep(0.05)
-    await dispatcher.aclose()  # drops the timer of "late"
+    await run_briefly(dispatcher)
 
     published = [m["node_id"] for m in queue.published[dispatcher.streams.tasks]]
     assert published == ["now", "soon"]
+    # Still scheduled after the dispatcher stopped: the next one publishes it.
+    [(_, stream, message)] = queue.delayed[dispatcher.streams.delayed]
+    assert (stream, message["node_id"]) == (dispatcher.streams.tasks, "late")
+
+
+async def test_publishing_due_tasks_survives_a_queue_error() -> None:
+    dispatcher, queue = make(FailingOrchestrator())
+    failures = 0
+    publish_due = queue.publish_due
+
+    async def flaky_publish_due(delayed: str, *, limit: int) -> int:
+        nonlocal failures
+        if failures < 2:
+            failures += 1
+            raise ConnectionError("redis is down")
+        return await publish_due(delayed, limit=limit)
+
+    queue.publish_due = flaky_publish_due  # type: ignore[method-assign]
+    await dispatcher.dispatch([Task(EXECUTION, "retry", 2, delay_seconds=0.001)])
+
+    await run_briefly(dispatcher)
+
+    assert [m["node_id"] for m in queue.published[dispatcher.streams.tasks]] == ["retry"]

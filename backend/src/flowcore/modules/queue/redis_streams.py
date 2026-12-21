@@ -4,6 +4,7 @@ Each stream has consumer groups; a message read by one consumer of a group goes 
 other consumer of that group and stays in the group's pending list until acked.
 """
 
+import json
 import time
 from typing import Any, cast
 
@@ -21,6 +22,33 @@ logger = get_logger(__name__)
 MAX_STREAM_LENGTH = 100_000
 # At the cap nearly every publish would warn; one line per stream per interval is enough.
 _FULL_WARNING_INTERVAL_SECONDS = 60.0
+
+# Delayed messages live in a sorted set scored by their due time in epoch milliseconds;
+# a member is the JSON of the target stream and the message. Both scripts read the
+# clock of the Redis server, so processes with skewed clocks agree on what is due.
+_SCHEDULE = """
+local now = redis.call('TIME')
+local now_ms = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+redis.call('ZADD', KEYS[1], now_ms + tonumber(ARGV[1]), ARGV[2])
+"""
+# Removing and publishing in one script means a message cannot be published twice
+# by two movers, nor lost between the two steps.
+_PUBLISH_DUE = """
+local now = redis.call('TIME')
+local now_ms = tonumber(now[1]) * 1000 + math.floor(tonumber(now[2]) / 1000)
+local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', now_ms, 'LIMIT', 0, ARGV[1])
+for _, member in ipairs(due) do
+    redis.call('ZREM', KEYS[1], member)
+    local entry = cjson.decode(member)
+    local fields = {}
+    for name, value in pairs(entry.message) do
+        fields[#fields + 1] = name
+        fields[#fields + 1] = value
+    end
+    redis.call('XADD', entry.stream, 'MAXLEN', '~', ARGV[2], '*', unpack(fields))
+end
+return #due
+"""
 
 
 class RedisStreamsQueue:
@@ -83,3 +111,19 @@ class RedisStreamsQueue:
 
     async def ack(self, stream: str, group: str, delivery_id: str) -> None:
         await self._redis.xack(stream, group, delivery_id)
+
+    async def schedule(
+        self, delayed: str, stream: str, message: Message, *, delay_seconds: float
+    ) -> None:
+        # Sorted keys make the same message the same member, so it is kept only once.
+        member = json.dumps({"stream": stream, "message": dict(message)}, sort_keys=True)
+        delay_ms = max(0, round(delay_seconds * 1000))
+        await cast(Any, self._redis.eval(_SCHEDULE, 1, delayed, delay_ms, member))
+
+    async def publish_due(self, delayed: str, *, limit: int) -> int:
+        # The target streams are not declared as keys: fine on one Redis server, which
+        # is what FlowCore runs on, but not in Redis Cluster.
+        published = await cast(
+            Any, self._redis.eval(_PUBLISH_DUE, 1, delayed, limit, self._max_length)
+        )
+        return int(published)

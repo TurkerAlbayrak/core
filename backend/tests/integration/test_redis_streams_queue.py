@@ -1,6 +1,7 @@
 """The Redis Streams queue against a real Redis."""
 
 import asyncio
+from typing import cast
 
 import pytest
 from redis.asyncio import Redis
@@ -134,3 +135,48 @@ async def test_a_consumer_recovers_when_redis_loses_its_group(
         consumer.stop()
         await running
         await consumer.drain()
+
+
+async def read_stream(redis: Redis, stream: str) -> list[tuple[str, dict[str, str]]]:
+    return cast(list[tuple[str, dict[str, str]]], await redis.xrange(stream))
+
+
+async def test_a_scheduled_message_is_published_once_it_is_due(
+    queue: RedisStreamsQueue, redis: Redis, key_prefix: str
+) -> None:
+    delayed, stream = f"{key_prefix}:delayed", f"{key_prefix}:tasks"
+    await queue.schedule(delayed, stream, {"node_id": "now"}, delay_seconds=0)
+    await queue.schedule(delayed, stream, {"node_id": "later"}, delay_seconds=60)
+
+    assert await queue.publish_due(delayed, limit=10) == 1
+
+    entries = await read_stream(redis, stream)
+    assert [fields for _, fields in entries] == [{"node_id": "now"}]
+    assert await redis.zcard(delayed) == 1  # "later" keeps waiting
+
+
+async def test_scheduling_the_same_message_again_keeps_one_copy(
+    queue: RedisStreamsQueue, redis: Redis, key_prefix: str
+) -> None:
+    delayed, stream = f"{key_prefix}:delayed", f"{key_prefix}:tasks"
+    message = {"execution_id": "e", "node_id": "n", "attempt": "2"}
+    await queue.schedule(delayed, stream, message, delay_seconds=60)
+    await queue.schedule(delayed, stream, dict(reversed(message.items())), delay_seconds=0)
+
+    assert await queue.publish_due(delayed, limit=10) == 1
+    assert await redis.zcard(delayed) == 0
+    assert await redis.xlen(stream) == 1
+
+
+async def test_concurrent_movers_publish_each_message_once(
+    queue: RedisStreamsQueue, redis: Redis, key_prefix: str
+) -> None:
+    delayed, stream = f"{key_prefix}:delayed", f"{key_prefix}:tasks"
+    for n in range(50):
+        await queue.schedule(delayed, stream, {"n": str(n)}, delay_seconds=0)
+
+    moved = await asyncio.gather(*(queue.publish_due(delayed, limit=7) for _ in range(10)))
+
+    assert sum(moved) == 50
+    entries = await read_stream(redis, stream)
+    assert sorted(int(fields["n"]) for _, fields in entries) == list(range(50))

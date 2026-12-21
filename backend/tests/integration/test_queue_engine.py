@@ -94,13 +94,24 @@ def orchestrator(committing_sessions: Sessions) -> Orchestrator:
 async def dispatcher(
     orchestrator: Orchestrator, redis: Redis, streams: Streams
 ) -> AsyncIterator[QueueDispatcher]:
-    dispatcher = QueueDispatcher(
-        orchestrator, RedisStreamsQueue(redis), name="api-1", streams=streams, block_ms=50
-    )
+    dispatcher = make_dispatcher(orchestrator, redis, streams, "api-1")
     running = asyncio.create_task(dispatcher.run())
     yield dispatcher
     await dispatcher.aclose()
     await running
+
+
+def make_dispatcher(
+    orchestrator: Orchestrator, redis: Redis, streams: Streams, name: str
+) -> QueueDispatcher:
+    return QueueDispatcher(
+        orchestrator,
+        RedisStreamsQueue(redis),
+        name=name,
+        streams=streams,
+        block_ms=50,
+        delayed_poll_seconds=0.02,
+    )
 
 
 @pytest.fixture
@@ -190,6 +201,48 @@ async def test_a_retry_goes_back_through_the_queue(
     _, runs = await load(committing_sessions, execution_id)
     calls = [(run.attempt, run.status) for run in runs if run.node_id == "call"]
     assert calls == [(1, NodeRunStatus.FAILED), (2, NodeRunStatus.SUCCEEDED)]
+
+
+async def test_a_retry_waiting_for_its_backoff_survives_a_restart(
+    committing_sessions: Sessions,
+    orchestrator: Orchestrator,
+    redis: Redis,
+    streams: Streams,
+    start_worker: StartWorker,
+) -> None:
+    await start_worker("worker-a")
+    retry = {"max_attempts": 2, "backoff": "fixed", "delay_seconds": 0.6}
+    definition = {
+        "nodes": [node("start", "trigger.manual"), node("call", "data.test_flaky", retry=retry)],
+        "edges": [edge("start", "call")],
+    }
+    execution_id = await create_execution(committing_sessions, definition)
+    first = make_dispatcher(orchestrator, redis, streams, "api-1")
+    running = asyncio.create_task(first.run())
+    await first.submit(execution_id)
+    for _ in range(250):  # until the retry is waiting for its backoff
+        if await redis.zcard(streams.delayed):
+            break
+        await asyncio.sleep(0.02)
+    else:
+        raise AssertionError("The retry was never scheduled")
+    await first.aclose()
+    await running
+
+    second = make_dispatcher(orchestrator, redis, streams, "api-2")
+    running = asyncio.create_task(second.run())
+    try:
+        execution = await wait_until_finished(committing_sessions, execution_id)
+    finally:
+        await second.aclose()
+        await running
+
+    assert execution.status is ExecutionStatus.SUCCEEDED, execution.error
+    _, runs = await load(committing_sessions, execution_id)
+    assert [(run.attempt, run.status) for run in runs if run.node_id == "call"] == [
+        (1, NodeRunStatus.FAILED),
+        (2, NodeRunStatus.SUCCEEDED),
+    ]
 
 
 async def test_cancel_ignores_the_result_of_a_node_still_running(

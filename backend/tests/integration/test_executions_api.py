@@ -283,6 +283,55 @@ async def test_cancel_a_pending_execution_then_a_finished_one(
     assert again.json()["error"]["code"] == "execution.finished"
 
 
+async def test_retry_runs_a_failed_execution_again(
+    client: AsyncClient,
+    dispatcher: InProcessDispatcher,
+    base: str,
+    owner: dict[str, str],
+    viewer: dict[str, str],
+    workflow_id: str,
+) -> None:
+    definition = {
+        "nodes": [
+            {"id": "start", "type": "trigger.manual"},
+            {"id": "parse", "type": "data.json_parse", "config": {"field": "raw"}},
+        ],
+        "edges": [{"from": "start", "to": "parse"}],
+    }
+    created = await client.post(
+        f"{base}/workflows", json={"name": "Parse", "definition": definition}, headers=owner
+    )
+    parse_workflow = created.json()["data"]["id"]
+    payload = {"input": {"raw": "{bad"}}
+    execution_id = (await execute(client, base, parse_workflow, owner, json=payload)).json()[
+        "data"
+    ]["id"]
+    await dispatcher.drain()
+    url = f"{base}/executions/{execution_id}/retry"
+
+    assert (await client.post(url, headers=viewer)).status_code == 403
+    unknown = await client.post(url, json={"nodes": ["ghost"]}, headers=owner)
+    assert unknown.status_code == 422
+    assert unknown.json()["error"]["code"] == "execution.unknown_nodes"
+
+    retried = await client.post(url, headers=owner)
+    assert retried.status_code == 202, retried.text
+    await dispatcher.drain()
+
+    nodes = (await client.get(f"{base}/executions/{execution_id}/nodes", headers=owner)).json()
+    assert [(n["node_id"], n["attempt"], n["status"]) for n in nodes["data"]] == [
+        ("start", 1, "succeeded"),
+        ("parse", 1, "failed"),
+        ("parse", 2, "failed"),  # the same input fails the same way
+    ]
+
+    succeeded = (await execute(client, base, workflow_id, owner)).json()["data"]["id"]
+    await dispatcher.drain()
+    conflict = await client.post(f"{base}/executions/{succeeded}/retry", headers=owner)
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "execution.not_retryable"
+
+
 async def test_executions_of_another_workspace_are_not_found(
     client: AsyncClient,
     committing_sessions: Sessions,

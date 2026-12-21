@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -23,6 +23,17 @@ class ExecuteRequest(BaseModel):
         if contains_nul(value):
             raise ValueError("Input must not contain NUL characters (\\u0000)")
         return value
+
+
+class RetryRequest(BaseModel):
+    nodes: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
+        default_factory=list,
+        max_length=500,
+        description=(
+            "Nodes to run again even if they succeeded, with everything downstream of them. "
+            "Nodes that did not succeed always run again."
+        ),
+    )
 
 
 class ExecutionOut(BaseModel):

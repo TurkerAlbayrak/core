@@ -13,6 +13,7 @@ from flowcore.modules.executions.schemas import (
     ExecutionOut,
     NodeRunDetailOut,
     NodeRunOut,
+    RetryRequest,
 )
 from flowcore.modules.executions.state import ExecutionStatus
 from flowcore.modules.workspaces.deps import require
@@ -111,6 +112,24 @@ async def get_node_runs(
     """Every attempt of one node with its input, output and error."""
     runs = await service.list_node_runs(session, access, execution_id, node_id=node_id)
     return Envelope(data=[NodeRunDetailOut.model_validate(run) for run in runs])
+
+
+@router.post("/executions/{execution_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+async def retry_execution(
+    execution_id: uuid.UUID,
+    access: CanRun,
+    session: SessionDep,
+    dispatcher: DispatcherDep,
+    body: RetryRequest | None = None,
+) -> Envelope[ExecutionOut]:
+    """Run a failed execution again from where it failed, in the background.
+
+    Each node runs again as a new attempt, so the failed attempts stay in the history.
+    Succeeded nodes keep their output unless they are listed in ``nodes``.
+    """
+    nodes = body.nodes if body else []
+    execution = await service.retry_execution(session, access, execution_id, nodes, dispatcher)
+    return Envelope(data=ExecutionOut.model_validate(execution))
 
 
 @router.post("/executions/{execution_id}/cancel")

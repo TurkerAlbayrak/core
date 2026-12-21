@@ -8,11 +8,12 @@ so outcomes may arrive in any order, late (after a cancel) or twice.
 """
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from flowcore.core.errors import ConflictError, UnprocessableError
 from flowcore.core.logging import get_logger
 from flowcore.modules.executions import planner, repository
 from flowcore.modules.executions.dag import CompiledDag, DagCache, InvalidWorkflowError
@@ -23,6 +24,7 @@ from flowcore.modules.executions.state import (
     NODE_RUN_TERMINAL,
     ExecutionStatus,
     NodeRunStatus,
+    reopen_execution,
     transition_execution,
     transition_node_run,
 )
@@ -132,6 +134,54 @@ class Orchestrator:
             _fail(execution, await self._latest(session, execution.id), run)
             return []
 
+    async def retry(self, execution_id: uuid.UUID, nodes: Collection[str] = ()) -> list[Task]:
+        """Run a failed execution again from where it failed.
+
+        Every node whose latest attempt did not succeed gets a new attempt, and so do
+        ``nodes`` and everything downstream of them even if they succeeded. Succeeded
+        nodes outside that set keep their output, which the new attempts read. A node
+        skipped only because its branch was not taken is planned again and skipped
+        again, so the retry follows the same branches unless an output changes.
+
+        A retry policy's ``max_attempts`` counts every attempt of a node, so a node that
+        used up its automatic retries gets one attempt per manual retry.
+        """
+        async with self._sessions() as session, session.begin():
+            execution = await repository.lock_execution(session, execution_id)
+            if execution is None or execution.status is not ExecutionStatus.FAILED:
+                raise ConflictError(
+                    "Only a failed execution can be retried", code="execution.not_retryable"
+                )
+            try:
+                dag = await self._dag(session, execution)
+            except InvalidWorkflowError as exc:
+                raise ConflictError(str(exc), code="execution.not_retryable") from exc
+            unknown = sorted(set(nodes) - dag.nodes.keys())
+            if unknown:
+                raise UnprocessableError(
+                    f"Unknown nodes: {', '.join(unknown)}", code="execution.unknown_nodes"
+                )
+
+            latest = await self._latest(session, execution.id)
+            forced = _downstream(dag, nodes)
+            for node_id in dag.order:
+                previous = latest.get(node_id)
+                succeeded = previous is not None and previous.status is NodeRunStatus.SUCCEEDED
+                if succeeded and node_id not in forced:
+                    continue  # its output stays and is read by the new attempts
+                run = NodeRun(
+                    execution_id=execution.id,
+                    node_id=node_id,
+                    attempt=previous.attempt + 1 if previous is not None else 1,
+                    status=NodeRunStatus.PENDING,
+                )
+                session.add(run)
+                latest[node_id] = run
+            reopen_execution(execution)
+            execution.error = None
+            logger.info("execution_retried", execution_id=str(execution.id), nodes=sorted(nodes))
+            return self._advance(execution, dag, latest)
+
     async def cancel(self, execution_id: uuid.UUID) -> bool:
         """Cancel an unfinished execution and every unfinished node run; ``False`` if finished."""
         async with self._sessions() as session, session.begin():
@@ -226,6 +276,18 @@ class Orchestrator:
             transition_execution(execution, ExecutionStatus.SUCCEEDED, now=now)
             logger.info("execution_succeeded", execution_id=str(execution.id))
         return tasks
+
+
+def _downstream(dag: CompiledDag, nodes: Collection[str]) -> set[str]:
+    """``nodes`` and every node reachable from them."""
+    found = set(nodes)
+    stack = list(found)
+    while stack:
+        for child in dag.children(stack.pop()):
+            if child not in found:
+                found.add(child)
+                stack.append(child)
+    return found
 
 
 def _record_failure(run: NodeRun, kind: ErrorKind, message: str, now: datetime) -> None:

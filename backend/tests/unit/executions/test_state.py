@@ -12,6 +12,7 @@ from flowcore.modules.executions.state import (
     NodeRunStatus,
     can_transition_execution,
     can_transition_node_run,
+    reopen_execution,
     transition_execution,
     transition_node_run,
 )
@@ -139,3 +140,20 @@ def test_illegal_transition_is_a_conflict_with_a_clear_message() -> None:
     assert info.value.status_code == 409
     assert info.value.message == "Cannot move node run from failed to running"
     assert (info.value.current, info.value.target) == ("failed", "running")
+
+
+def test_reopen_moves_a_failed_execution_back_to_running() -> None:
+    execution = Execution(status=ExecutionStatus.FAILED, started_at=T0, finished_at=T0)
+
+    reopen_execution(execution)
+
+    assert execution.status is ExecutionStatus.RUNNING
+    assert execution.started_at == T0  # the first start stays
+    assert execution.finished_at is None
+    assert ExecutionStatus.FAILED in EXECUTION_TERMINAL  # still the end everywhere else
+
+
+@pytest.mark.parametrize("status", [s for s in ExecutionStatus if s is not ExecutionStatus.FAILED])
+def test_reopen_refuses_anything_but_failed(status: ExecutionStatus) -> None:
+    with pytest.raises(IllegalTransitionError):
+        reopen_execution(Execution(status=status))

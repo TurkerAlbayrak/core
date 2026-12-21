@@ -17,6 +17,7 @@ class Permission(StrEnum):
     WORKFLOWS_WRITE = "workflows.write"  # create, edit, run
     APPROVALS_DECIDE = "approvals.decide"
     PRODUCTION_PROMOTE = "production.promote"
+    DEAD_LETTERS_MANAGE = "dead_letters.manage"  # list, requeue and close
 
 
 _ALL_ROLES = frozenset(WorkspaceRole)
@@ -33,6 +34,7 @@ ROLE_PERMISSIONS: dict[Permission, frozenset[WorkspaceRole]] = {
         {WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.APPROVER}
     ),
     Permission.PRODUCTION_PROMOTE: frozenset({WorkspaceRole.OWNER, WorkspaceRole.ADMIN}),
+    Permission.DEAD_LETTERS_MANAGE: frozenset({WorkspaceRole.OWNER, WorkspaceRole.ADMIN}),
 }
 
 

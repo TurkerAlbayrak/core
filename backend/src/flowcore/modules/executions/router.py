@@ -8,7 +8,9 @@ from fastapi import APIRouter, Depends, Header, Path, Request, Response, status
 from flowcore.core.deps import CursorDep, SessionDep
 from flowcore.core.responses import Envelope, Meta
 from flowcore.modules.executions import service
+from flowcore.modules.executions.models import DeadLetterStatus
 from flowcore.modules.executions.schemas import (
+    DeadLetterOut,
     ExecuteRequest,
     ExecutionOut,
     NodeRunDetailOut,
@@ -24,6 +26,7 @@ router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["executions
 
 CanRead = Annotated[Access, Depends(require(Permission.WORKSPACE_READ))]
 CanRun = Annotated[Access, Depends(require(Permission.WORKFLOWS_WRITE))]
+CanManageDeadLetters = Annotated[Access, Depends(require(Permission.DEAD_LETTERS_MANAGE))]
 NodeIdPath = Annotated[str, Path(max_length=64)]
 
 
@@ -143,3 +146,39 @@ async def cancel_execution(
     """
     execution = await service.cancel_execution(session, access, execution_id, dispatcher)
     return Envelope(data=ExecutionOut.model_validate(execution))
+
+
+@router.get("/dlq")
+async def list_dead_letters(
+    access: CanManageDeadLetters,
+    session: SessionDep,
+    page: CursorDep,
+    status: DeadLetterStatus = DeadLetterStatus.OPEN,
+) -> Envelope[list[DeadLetterOut]]:
+    """Node attempts that failed for a reason that may pass, newest first; open ones by default."""
+    result = await service.list_dead_letters(session, access, page, status=status)
+    return Envelope(
+        data=[DeadLetterOut.model_validate(letter) for letter in result.items],
+        meta=Meta(next_cursor=result.next_cursor),
+    )
+
+
+@router.post("/dlq/{dead_letter_id}/requeue", status_code=status.HTTP_202_ACCEPTED)
+async def requeue_dead_letter(
+    dead_letter_id: uuid.UUID,
+    access: CanManageDeadLetters,
+    session: SessionDep,
+    dispatcher: DispatcherDep,
+) -> Envelope[DeadLetterOut]:
+    """Retry the failed execution in the background, as ``POST /executions/{id}/retry`` does."""
+    letter = await service.requeue_dead_letter(session, access, dead_letter_id, dispatcher)
+    return Envelope(data=DeadLetterOut.model_validate(letter))
+
+
+@router.delete("/dlq/{dead_letter_id}")
+async def close_dead_letter(
+    dead_letter_id: uuid.UUID, access: CanManageDeadLetters, session: SessionDep
+) -> Envelope[DeadLetterOut]:
+    """Close an entry without running anything; it stays listed under ``status=closed``."""
+    letter = await service.close_dead_letter(session, access, dead_letter_id)
+    return Envelope(data=DeadLetterOut.model_validate(letter))

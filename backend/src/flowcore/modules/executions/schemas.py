@@ -7,7 +7,7 @@ from typing import Annotated, Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from flowcore.modules.executions.data import contains_nul
-from flowcore.modules.executions.models import TriggerType
+from flowcore.modules.executions.models import DeadLetterReason, DeadLetterStatus, TriggerType
 from flowcore.modules.executions.state import ExecutionStatus, NodeRunStatus
 
 
@@ -69,3 +69,21 @@ class NodeRunOut(BaseModel):
 class NodeRunDetailOut(NodeRunOut):
     input: dict[str, Any] | None = Field(description="Items received and the resolved config")
     output: dict[str, Any] | None = Field(description="Items per output port and metadata")
+
+
+class DeadLetterOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    execution_id: uuid.UUID
+    node_id: str
+    attempt: int = Field(description="The attempt that failed last")
+    reason: DeadLetterReason
+    status: DeadLetterStatus
+    error: dict[str, Any]
+    attempts: list[dict[str, Any]] = Field(
+        description="Every attempt of the node: attempt, status, error, worker_id, finished_at"
+    )
+    worker_id: str | None
+    created_at: datetime
+    resolved_at: datetime | None

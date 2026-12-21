@@ -18,7 +18,13 @@ from flowcore.core.logging import get_logger
 from flowcore.modules.executions import planner, repository
 from flowcore.modules.executions.dag import CompiledDag, DagCache, InvalidWorkflowError
 from flowcore.modules.executions.data import ExecutionContext, NodeInput, prepare_input
-from flowcore.modules.executions.models import Execution, NodeRun
+from flowcore.modules.executions.models import (
+    DeadLetter,
+    DeadLetterReason,
+    DeadLetterStatus,
+    Execution,
+    NodeRun,
+)
 from flowcore.modules.executions.state import (
     EXECUTION_TERMINAL,
     NODE_RUN_TERMINAL,
@@ -131,7 +137,10 @@ class Orchestrator:
                 node_type = dag.nodes[run.node_id].spec.type
                 return [Task(execution.id, run.node_id, retry.attempt, delay, node_type)]
 
-            _fail(execution, await self._latest(session, execution.id), run)
+            runs = await repository.list_node_runs(session, execution.id)
+            if outcome.error_kind is ErrorKind.TRANSIENT:
+                session.add(_dead_letter(execution, runs, run, DeadLetterReason.RETRIES_EXHAUSTED))
+            _fail(execution, planner.latest_attempts(runs), run)
             return []
 
     async def retry(self, execution_id: uuid.UUID, nodes: Collection[str] = ()) -> list[Task]:
@@ -190,6 +199,9 @@ class Orchestrator:
                 latest[node_id] = run
             reopen_execution(execution)
             execution.error = None
+            await repository.resolve_dead_letters(
+                session, execution.id, DeadLetterStatus.REQUEUED, _now()
+            )
             logger.info(
                 "execution_retried", execution_id=str(execution.id), nodes=sorted(set(nodes))
             )
@@ -226,7 +238,8 @@ class Orchestrator:
             now = _now()
             if execution.status is ExecutionStatus.PENDING:
                 transition_execution(execution, ExecutionStatus.RUNNING, now=now)
-            latest = await self._latest(session, execution_id)
+            runs = await repository.list_node_runs(session, execution_id)
+            latest = planner.latest_attempts(runs)
             run = latest.get(task.node_id) if task is not None else None
             if (
                 task is not None
@@ -236,6 +249,7 @@ class Orchestrator:
             ):
                 run.handled_at = now
                 _record_failure(run, ErrorKind.PERMANENT, message, now)
+                session.add(_dead_letter(execution, runs, run, DeadLetterReason.ENGINE_ERROR))
                 _fail(execution, latest, run)
                 return
             for other in latest.values():
@@ -320,6 +334,31 @@ def _downstream(dag: CompiledDag, nodes: Collection[str]) -> set[str]:
                 found.add(child)
                 stack.append(child)
     return found
+
+
+def _dead_letter(
+    execution: Execution, runs: list[NodeRun], failed: NodeRun, reason: DeadLetterReason
+) -> DeadLetter:
+    return DeadLetter(
+        workspace_id=execution.workspace_id,
+        execution_id=execution.id,
+        node_id=failed.node_id,
+        attempt=failed.attempt,
+        reason=reason,
+        error=failed.error or {},
+        worker_id=failed.worker_id,
+        attempts=[
+            {
+                "attempt": run.attempt,
+                "status": run.status.value,
+                "error": run.error,
+                "worker_id": run.worker_id,
+                "finished_at": run.finished_at.isoformat() if run.finished_at else None,
+            }
+            for run in runs
+            if run.node_id == failed.node_id
+        ],
+    )
 
 
 def _record_failure(run: NodeRun, kind: ErrorKind, message: str, now: datetime) -> None:

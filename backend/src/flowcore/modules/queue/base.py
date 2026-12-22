@@ -6,7 +6,7 @@ Delivery is at-least-once (ADR-0003): a message stays pending until it is acked,
 consumers must tolerate seeing it twice.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -20,6 +20,19 @@ class Delivery:
     stream: str
     id: str
     message: Message
+    # How often the group has handed the message out. Above 1 it was taken over from a
+    # consumer that stopped (or failed to handle it) before acking it.
+    deliveries: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class Pending:
+    """A message a consumer of the group has read but not acked yet."""
+
+    id: str
+    consumer: str
+    idle_ms: int
+    deliveries: int
 
 
 class TaskQueue(Protocol):
@@ -40,12 +53,35 @@ class TaskQueue(Protocol):
     ) -> list[Delivery]:
         """Up to ``count`` messages no consumer of the group has seen; waits up to ``block_ms``.
 
-        Returns an empty list when nothing arrived in time.
+        Returns an empty list when nothing arrived in time; ``block_ms=0`` does not wait.
         """
         ...
 
     async def ack(self, stream: str, group: str, delivery_id: str) -> None:
         """Mark a message as handled so it is never delivered again."""
+        ...
+
+    async def pending(
+        self, stream: str, group: str, *, min_idle_ms: int, count: int
+    ) -> list[Pending]:
+        """Up to ``count`` unacked messages of the group, oldest first, idle ``min_idle_ms``+."""
+        ...
+
+    async def claim(
+        self,
+        stream: str,
+        group: str,
+        consumer: str,
+        pending: Sequence[Pending],
+        *,
+        min_idle_ms: int,
+    ) -> list[Delivery]:
+        """Hand the ``pending`` messages over to ``consumer``.
+
+        A message is only taken if it is still idle for ``min_idle_ms``: when two
+        consumers claim the same message, the first one gets it. Messages that were
+        trimmed from the stream meanwhile are dropped from the group, not returned.
+        """
         ...
 
     async def schedule(

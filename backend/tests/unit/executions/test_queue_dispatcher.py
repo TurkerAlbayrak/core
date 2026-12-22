@@ -4,13 +4,14 @@ import asyncio
 import time
 import uuid
 from collections import defaultdict, deque
+from collections.abc import Sequence
 from typing import Any, cast
 
 from flowcore.modules.executions import messages
 from flowcore.modules.executions.orchestrator import Orchestrator
 from flowcore.modules.executions.queue_dispatcher import QueueDispatcher
 from flowcore.modules.executions.tasks import Task, TaskOutcome
-from flowcore.modules.queue.base import Delivery, Message
+from flowcore.modules.queue.base import Delivery, Message, Pending
 
 EXECUTION = uuid.uuid4()
 
@@ -58,6 +59,22 @@ class StreamsInMemory:
             self.delayed[delayed].remove(entry)
             await self.publish(entry[1], entry[2])
         return len(due)
+
+    async def pending(
+        self, stream: str, group: str, *, min_idle_ms: int, count: int
+    ) -> list[Pending]:
+        return []
+
+    async def claim(
+        self,
+        stream: str,
+        group: str,
+        consumer: str,
+        pending: Sequence[Pending],
+        *,
+        min_idle_ms: int,
+    ) -> list[Delivery]:
+        return []
 
 
 class FailingOrchestrator:

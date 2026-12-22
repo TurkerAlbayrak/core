@@ -55,7 +55,7 @@ class QueueDispatcher:
             Consumer(
                 queue,
                 handler,
-                stream=stream,
+                streams=(stream,),
                 group=ORCHESTRATORS,
                 name=name,
                 concurrency=concurrency,

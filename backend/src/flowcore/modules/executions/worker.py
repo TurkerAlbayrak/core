@@ -48,7 +48,7 @@ class Worker:
         self._consumer = Consumer(
             queue,
             self._handle,
-            stream=self.streams.tasks,
+            streams=(self.streams.tasks,),
             group=WORKERS,
             name=worker_id,
             concurrency=concurrency,

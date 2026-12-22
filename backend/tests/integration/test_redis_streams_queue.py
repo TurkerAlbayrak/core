@@ -94,8 +94,8 @@ async def test_trimming_drops_unread_entries_and_warns(redis: Redis, key_prefix:
     assert warnings[0]["stream"] == stream
 
 
-@pytest.mark.parametrize(("count", "block_ms"), [(0, 100), (1, 0)])
-async def test_consume_rejects_a_non_positive_count_or_block(
+@pytest.mark.parametrize(("count", "block_ms"), [(0, 100), (1, -1)])
+async def test_consume_rejects_a_non_positive_count_or_a_negative_block(
     queue: RedisStreamsQueue, key_prefix: str, count: int, block_ms: int
 ) -> None:
     with pytest.raises(ValueError, match="positive"):
@@ -117,7 +117,7 @@ async def test_a_consumer_recovers_when_redis_loses_its_group(
     async def handler(delivery: Delivery) -> None:
         handled.put_nowait(delivery.message["n"])
 
-    consumer = Consumer(queue, handler, stream=stream, group="workers", name="w1", block_ms=20)
+    consumer = Consumer(queue, handler, streams=[stream], group="workers", name="w1", block_ms=20)
     running = asyncio.create_task(consumer.run())
     try:
         await queue.publish(stream, {"n": "before"})
@@ -180,3 +180,65 @@ async def test_concurrent_movers_publish_each_message_once(
     assert sum(moved) == 50
     entries = await read_stream(redis, stream)
     assert sorted(int(fields["n"]) for _, fields in entries) == list(range(50))
+
+
+async def test_a_read_without_waiting_returns_at_once(
+    queue: RedisStreamsQueue, key_prefix: str
+) -> None:
+    stream = f"{key_prefix}:tasks"
+    await queue.ensure_group(stream, "workers")
+
+    async with asyncio.timeout(1):
+        assert await queue.consume(stream, "workers", "w1", count=1, block_ms=0) == []
+
+
+async def test_pending_lists_unacked_messages_that_are_idle_long_enough(
+    queue: RedisStreamsQueue, key_prefix: str
+) -> None:
+    stream = f"{key_prefix}:tasks"
+    await queue.ensure_group(stream, "workers")
+    await queue.publish(stream, {"n": "1"})
+    await queue.publish(stream, {"n": "2"})
+    first, second = await queue.consume(stream, "workers", "w1", count=2, block_ms=100)
+    await queue.ack(stream, "workers", second.id)
+
+    assert await queue.pending(stream, "workers", min_idle_ms=60_000, count=10) == []
+    await asyncio.sleep(0.02)
+    (entry,) = await queue.pending(stream, "workers", min_idle_ms=10, count=10)
+
+    assert (entry.id, entry.consumer, entry.deliveries) == (first.id, "w1", 1)
+    assert entry.idle_ms >= 10
+
+
+async def test_claim_hands_a_message_to_another_consumer_once(
+    queue: RedisStreamsQueue, key_prefix: str
+) -> None:
+    stream = f"{key_prefix}:tasks"
+    await queue.ensure_group(stream, "workers")
+    await queue.publish(stream, {"n": "1"})
+    (read,) = await queue.consume(stream, "workers", "dead", count=1, block_ms=100)
+    await asyncio.sleep(0.02)
+    pending = await queue.pending(stream, "workers", min_idle_ms=10, count=10)
+
+    claimed = await queue.claim(stream, "workers", "w2", pending, min_idle_ms=10)
+    # The claim made the message busy again, so a second claimer gets nothing.
+    again = await queue.claim(stream, "workers", "w3", pending, min_idle_ms=10)
+
+    assert [(d.id, d.message, d.deliveries) for d in claimed] == [(read.id, {"n": "1"}, 2)]
+    assert again == []
+    (entry,) = await queue.pending(stream, "workers", min_idle_ms=0, count=10)
+    assert entry.consumer == "w2"
+
+
+async def test_claim_drops_messages_trimmed_from_the_stream(
+    queue: RedisStreamsQueue, redis: Redis, key_prefix: str
+) -> None:
+    stream = f"{key_prefix}:tasks"
+    await queue.ensure_group(stream, "workers")
+    await queue.publish(stream, {"n": "1"})
+    (read,) = await queue.consume(stream, "workers", "dead", count=1, block_ms=100)
+    await redis.xdel(stream, read.id)
+    pending = await queue.pending(stream, "workers", min_idle_ms=0, count=10)
+
+    assert await queue.claim(stream, "workers", "w2", pending, min_idle_ms=0) == []
+    assert await redis.xlen(stream) == 0

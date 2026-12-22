@@ -27,6 +27,7 @@ from flowcore.modules.nodes.router import router as nodes_router
 from flowcore.modules.queue.redis_streams import RedisStreamsQueue
 from flowcore.modules.queue.registry import WorkerRegistry
 from flowcore.modules.system.router import router as system_router
+from flowcore.modules.triggers.router import hooks_router
 from flowcore.modules.triggers.router import router as triggers_router
 from flowcore.modules.workflows.router import router as workflows_router
 from flowcore.modules.workspaces.router import router as workspaces_router
@@ -108,6 +109,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(workflows_router)
     app.include_router(executions_router)
     app.include_router(triggers_router)
+    app.include_router(hooks_router)
     app.include_router(system_router)
     return app
 

@@ -133,3 +133,20 @@ def hash_secret(value: str) -> str:
 
 def secrets_match(value: str, expected_hash: str) -> bool:
     return hmac.compare_digest(hash_secret(value), expected_hash)
+
+
+# --- Request signatures (webhooks) ----------------------------------------------------
+
+SIGNATURE_PREFIX = "sha256="
+
+
+def sign(secret: str, body: bytes) -> str:
+    """``sha256=<hex HMAC-SHA256 of body>``, the X-FlowCore-Signature header value."""
+    return SIGNATURE_PREFIX + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def signature_matches(secret: str, body: bytes, signature: str | None) -> bool:
+    if signature is None:
+        return False
+    # Constant time, so the response time does not reveal how much of it matched.
+    return hmac.compare_digest(sign(secret, body).encode(), signature.strip().encode())

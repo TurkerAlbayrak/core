@@ -1,4 +1,4 @@
-"""What starts a workflow without a person (03-er.md)."""
+"""What starts a workflow without a person: schedules and webhooks (03-er.md)."""
 
 import uuid
 from datetime import datetime
@@ -32,6 +32,28 @@ class Schedule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     enabled: Mapped[bool] = mapped_column(default=True, server_default="true")
     next_run_at: Mapped[datetime]
     last_run_at: Mapped[datetime | None] = mapped_column(default=None)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None
+    )
+
+
+class Webhook(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Starts a workflow when a signed request reaches ``POST /hooks/{path_token}``.
+
+    The caller signs the body with ``secret`` (HMAC-SHA256). The secret is kept as is,
+    since checking a signature needs it; it is shown to the user only when created and
+    is encrypted together with the other credentials on day 21.
+    """
+
+    __tablename__ = "webhooks"
+    __table_args__ = (Index("ix_webhooks_workflow_id_id", "workflow_id", "id"),)
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"))
+    workflow_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workflows.id"))
+    path_token: Mapped[str] = mapped_column(unique=True)
+    secret: Mapped[str]
+    enabled: Mapped[bool] = mapped_column(default=True, server_default="true")
+    last_triggered_at: Mapped[datetime | None] = mapped_column(default=None)
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), default=None
     )

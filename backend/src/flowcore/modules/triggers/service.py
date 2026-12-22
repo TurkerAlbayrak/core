@@ -147,7 +147,7 @@ async def record_due_schedules(
                 logger.exception("schedule_disabled", schedule_id=str(schedule.id))
                 schedule.enabled = False
                 continue
-            version = await _runnable_version(session, schedule.workflow_id)
+            version = await runnable_version(session, schedule.workflow_id)
             if version is None:
                 logger.info("schedule_skipped_inactive", schedule_id=str(schedule.id))
                 continue
@@ -177,9 +177,7 @@ async def start_due_schedules(
     return len(started)
 
 
-async def _runnable_version(
-    session: AsyncSession, workflow_id: uuid.UUID
-) -> WorkflowVersion | None:
+async def runnable_version(session: AsyncSession, workflow_id: uuid.UUID) -> WorkflowVersion | None:
     """The active version of an active, not deleted workflow."""
     workflow = await session.get(Workflow, workflow_id)
     if (

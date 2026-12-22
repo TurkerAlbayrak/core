@@ -61,3 +61,22 @@ class ScheduleOut(BaseModel):
     next_run_at: datetime
     last_run_at: datetime | None
     created_at: datetime
+
+
+class WebhookOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workflow_id: uuid.UUID
+    path: str = Field(description="Where to POST, relative to the API's base URL")
+    enabled: bool
+    last_triggered_at: datetime | None
+    created_at: datetime
+
+
+class WebhookCreatedOut(WebhookOut):
+    secret: str = Field(description="HMAC-SHA256 key for X-FlowCore-Signature; shown only once")
+
+
+class WebhookAccepted(BaseModel):
+    execution_id: uuid.UUID

@@ -13,13 +13,10 @@ API process takes over the messages it left pending when it stopped; handling on
 again is safe, as the orchestrator ignores what it already recorded.
 
 A retry waits for its backoff in the ``delayed`` sorted set, not in this process, so it
-survives a restart. Every dispatcher moves due messages to their stream; the move is
-atomic, so several API processes doing it at once publish each message once. The
-scheduler service takes this job over on day 11.
+survives a restart; the scheduler service moves it to its stream once it is due.
 """
 
 import asyncio
-import contextlib
 import uuid
 from collections.abc import Collection, Sequence
 
@@ -36,7 +33,6 @@ from flowcore.modules.queue.registry import HEARTBEAT_INTERVAL_SECONDS, Heartbea
 
 logger = get_logger(__name__)
 
-_DUE_BATCH = 100
 RECOVERY_INTERVAL_SECONDS = 5.0
 
 
@@ -50,7 +46,6 @@ class QueueDispatcher:
         streams: Streams | None = None,
         concurrency: int = 10,
         block_ms: int = 2000,
-        delayed_poll_seconds: float = 0.5,
         registry: WorkerRegistry | None = None,
         heartbeat_seconds: float = HEARTBEAT_INTERVAL_SECONDS,
         recovery_seconds: float = RECOVERY_INTERVAL_SECONDS,
@@ -89,8 +84,6 @@ class QueueDispatcher:
                 (self.streams.results, self._on_result),
             )
         ]
-        self._delayed_poll_seconds = delayed_poll_seconds
-        self._stopping = asyncio.Event()
 
     async def submit(self, execution_id: uuid.UUID) -> None:
         """Queue a committed, pending execution; any orchestrator may start it."""
@@ -118,15 +111,14 @@ class QueueDispatcher:
         return await self.orchestrator.cancel(execution_id)
 
     async def run(self) -> None:
-        """Read control messages and results and publish due retries until :meth:`aclose`."""
+        """Read control messages and results until :meth:`aclose`."""
         loops = [consumer.run() for consumer in self._consumers]
         if self._heartbeat is not None:
             loops.append(self._heartbeat.run())
-        await asyncio.gather(*loops, self._publish_due_tasks())
+        await asyncio.gather(*loops)
 
     async def aclose(self) -> None:
         """Stop reading and let the messages being handled finish their transactions."""
-        self._stopping.set()
         for consumer in self._consumers:
             consumer.stop()
         for consumer in self._consumers:
@@ -140,20 +132,6 @@ class QueueDispatcher:
             "version": __version__,
             "in_flight": str(sum(consumer.in_flight for consumer in self._consumers)),
         }
-
-    async def _publish_due_tasks(self) -> None:
-        while not self._stopping.is_set():
-            try:
-                while (
-                    await self.queue.publish_due(self.streams.delayed, limit=_DUE_BATCH)
-                    == _DUE_BATCH
-                ):
-                    pass  # a full batch: more may be due
-            except Exception:
-                # Redis is unreachable: the messages wait in the set until it is back.
-                logger.exception("delayed_publish_failed")
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._stopping.wait(), self._delayed_poll_seconds)
 
     async def _on_control(self, delivery: Delivery) -> None:
         try:

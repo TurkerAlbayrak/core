@@ -80,6 +80,20 @@ services:
     # Matches the shutdown grace period (30 s by default) plus time to close cleanly.
     stop_grace_period: 40s
 
+  # Moves due retries to their queue and starts scheduled workflows. A second copy
+  # (`--scale scheduler=2`) stands by and takes over within 10 s if the leader dies.
+  scheduler:
+    build:
+      context: ../backend
+    command: ["python", "-m", "flowcore.scheduler"]
+    environment:
+      <<: *backend-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
   # Runs only long-running node types, so they never hold up the other tasks.
   worker-long:
     build:

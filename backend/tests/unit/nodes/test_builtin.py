@@ -26,6 +26,7 @@ def test_builtin_nodes_are_registered() -> None:
 
     assert [n.type for n in BUILTIN_NODES] == [
         "trigger.manual",
+        "trigger.event",
         "logic.if",
         "logic.switch",
         "logic.filter",

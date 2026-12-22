@@ -46,7 +46,7 @@ async def test_lists_every_builtin_node_with_its_schemas(
 async def test_filters_by_category(api_client: AsyncClient, headers: dict[str, str]) -> None:
     response = await api_client.get("/api/v1/nodes?category=trigger", headers=headers)
 
-    assert [node["type"] for node in response.json()["data"]] == ["trigger.manual"]
+    assert [node["type"] for node in response.json()["data"]] == ["trigger.event", "trigger.manual"]
 
 
 async def test_gets_one_node_type(api_client: AsyncClient, headers: dict[str, str]) -> None:

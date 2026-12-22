@@ -9,8 +9,10 @@ from flowcore.core.deps import SessionDep
 from flowcore.core.errors import AppError
 from flowcore.core.responses import Envelope
 from flowcore.modules.executions.router import DispatcherDep
+from flowcore.modules.executions.schemas import ExecuteRequest, ExecutionOut
 from flowcore.modules.executions.state import ExecutionStatus
-from flowcore.modules.triggers import service, webhooks
+from flowcore.modules.nodes.builtin.trigger.event import EVENT_NAME_PATTERN
+from flowcore.modules.triggers import events, service, webhooks
 from flowcore.modules.triggers.models import Webhook
 from flowcore.modules.triggers.schemas import (
     ScheduleCreate,
@@ -170,3 +172,39 @@ async def receive_webhook(
     if created or execution.status is ExecutionStatus.PENDING:
         await dispatcher.submit(execution.id)
     return Envelope(data=WebhookAccepted(execution_id=execution.id))
+
+
+events_router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", tags=["triggers"])
+
+
+@events_router.post("/events/{event}", status_code=status.HTTP_202_ACCEPTED)
+async def publish_event(
+    event: Annotated[str, Path(pattern=EVENT_NAME_PATTERN)],
+    access: CanWrite,
+    session: SessionDep,
+    dispatcher: DispatcherDep,
+    body: ExecuteRequest | None = None,
+    idempotency_key: Annotated[
+        str | None,
+        Header(
+            min_length=1,
+            max_length=200,
+            description="Publishing again with the same key returns the same executions",
+        ),
+    ] = None,
+) -> Envelope[list[ExecutionOut]]:
+    """Start every active workflow whose Event Trigger listens to ``event``.
+
+    ``input`` is each run's payload. No listener means an empty list, not an error.
+    """
+    started = await events.publish(
+        session,
+        access,
+        event,
+        payload=body.input if body else {},
+        idempotency_key=idempotency_key,
+    )
+    for execution, created in started:
+        if created or execution.status is ExecutionStatus.PENDING:
+            await dispatcher.submit(execution.id)
+    return Envelope(data=[ExecutionOut.model_validate(execution) for execution, _ in started])

@@ -114,7 +114,7 @@ Workspace kapsamı için path seçildi: kural tek, kapsam URL'den okunur (log, l
 | GET | `/api/v1/workspaces/{ws}/executions/{a}/diff/{b}` | Node bazlı karşılaştırma | viewer | 16 |
 
 ### Queue, worker, DLQ
-Worker'lar ve kuyruklar tek bir workspace'e değil bütün sisteme aittir: bir worker her workspace'in işini alır, bir stream'de birden çok workspace'in mesajı bulunur. Bu yüzden bu iki uç workspace altında değil, sistem seviyesinde `/api/v1/system/…` altındadır. Erişim workspace rolüyle değil, kullanıcı üzerindeki `is_platform_admin` bayrağıyla verilir (bayrak ve migration Gün 11'de); workspace admin'i başka workspace'lerin yükünü göremez. Workspace kullanıcısı kendi işlerinin durumunu execution listesinden ve workspace kapsamlı DLQ'dan izler. DLQ kayıtları belirli bir workspace'in execution'ına ait olduğu için workspace altında kalır.
+Worker'lar ve kuyruklar tek bir workspace'e değil bütün sisteme aittir: bir worker her workspace'in işini alır, bir stream'de birden çok workspace'in mesajı bulunur. Bu yüzden bu iki uç workspace altında değil, sistem seviyesinde `/api/v1/system/…` altındadır. Erişim workspace rolüyle değil, kullanıcı üzerindeki `is_platform_admin` bayrağıyla verilir (`users.is_platform_admin`; API'den verilmez, veritabanında atanır); workspace admin'i başka workspace'lerin yükünü göremez. Workspace kullanıcısı kendi işlerinin durumunu execution listesinden ve workspace kapsamlı DLQ'dan izler. DLQ kayıtları belirli bir workspace'in execution'ına ait olduğu için workspace altında kalır.
 
 | Yöntem | Yol | Açıklama | Yetki | Gün |
 |---|---|---|---|---|

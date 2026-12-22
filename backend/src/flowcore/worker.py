@@ -2,7 +2,8 @@
 
 Runs node tasks taken from the queue until SIGTERM or SIGINT, then stops taking tasks
 and gives running nodes ``FLOWCORE_WORKER_SHUTDOWN_GRACE_SECONDS`` to finish. Start as
-many as needed (``docker compose up --scale worker=3``); they share the work. The API
+many as needed (``docker compose up --scale worker=3``); they share the work.
+``FLOWCORE_WORKER_POOL=long`` makes a worker of the pool for long-running nodes. The API
 must run with ``FLOWCORE_EXECUTION_MODE=queue`` for executions to reach them.
 """
 
@@ -18,9 +19,10 @@ from flowcore.core.process import process_name
 from flowcore.core.redis import create_redis
 from flowcore.modules.executions.messages import QUEUE_BLOCK_MS, Streams
 from flowcore.modules.executions.orchestrator import Orchestrator
-from flowcore.modules.executions.worker import Worker
+from flowcore.modules.executions.worker import Worker, WorkerPool
 from flowcore.modules.nodes.registry import get_registry
 from flowcore.modules.queue.redis_streams import RedisStreamsQueue
+from flowcore.modules.queue.registry import WorkerRegistry
 
 logger = get_logger(__name__)
 
@@ -36,11 +38,18 @@ async def serve(settings: Settings, stop: asyncio.Event) -> None:
         Orchestrator(create_sessionmaker(engine), get_registry()),
         RedisStreamsQueue(redis),
         worker_id=process_name(),
+        registry=WorkerRegistry(redis, prefix=settings.queue_prefix),
         streams=Streams(settings.queue_prefix),
+        pool=WorkerPool(settings.worker_pool),
         concurrency=settings.worker_concurrency,
         block_ms=QUEUE_BLOCK_MS,
     )
-    logger.info("worker_startup", version=__version__, concurrency=settings.worker_concurrency)
+    logger.info(
+        "worker_startup",
+        version=__version__,
+        pool=settings.worker_pool,
+        concurrency=settings.worker_concurrency,
+    )
     running = asyncio.create_task(worker.run())
     try:
         await stop.wait()

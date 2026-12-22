@@ -22,12 +22,18 @@ def edge(source: str, target: str, port: str = "main") -> dict[str, str]:
 
 
 async def create_execution(
-    sessions: Sessions, definition: dict[str, Any], payload: dict[str, Any] | None = None
+    sessions: Sessions,
+    definition: dict[str, Any],
+    payload: dict[str, Any] | None = None,
+    *,
+    priority: int = 0,
 ) -> uuid.UUID:
     async with sessions() as session, session.begin():
         workspace = await make_workspace(session)
         _, version = await make_workflow(session, workspace, definition=definition)
-        execution = await make_execution(session, version, workspace, input=payload or {})
+        execution = await make_execution(
+            session, version, workspace, input=payload or {}, priority=priority
+        )
     return execution.id
 
 

@@ -17,11 +17,12 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from flowcore.modules.executions.tasks import Task, TaskOutcome
+from flowcore.modules.executions.tasks import Lane, Task, TaskOutcome
 from flowcore.modules.nodes.base import ErrorKind
 from flowcore.modules.queue.base import Message
 
 WORKERS = "workers"
+WORKERS_LONG = "workers-long"
 ORCHESTRATORS = "orchestrators"
 EXECUTION_START = "execution.start"
 # How long a blocking read waits before a consumer checks whether it should stop.
@@ -40,7 +41,10 @@ class Streams:
 
     @property
     def tasks(self) -> str:
-        return f"{self.prefix}:tasks:default"
+        return self.tasks_for(Lane.DEFAULT)
+
+    def tasks_for(self, lane: Lane) -> str:
+        return f"{self.prefix}:tasks:{lane}"
 
     @property
     def results(self) -> str:

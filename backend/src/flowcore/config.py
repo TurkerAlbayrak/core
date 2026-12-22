@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     execution_mode: ExecutionMode = ExecutionMode.IN_PROCESS
     queue_prefix: str = Field(default="fc", min_length=1, description="Prefix of Redis keys")
     worker_concurrency: int = Field(default=10, gt=0, description="Node tasks per worker")
+    worker_pool: Literal["default", "long"] = Field(
+        default="default",
+        description="Which tasks a worker runs: the high and default lanes, or long-running nodes",
+    )
     worker_shutdown_grace_seconds: float = Field(
         default=30, ge=0, description="How long running nodes may finish on shutdown"
     )

@@ -25,6 +25,7 @@ from flowcore.modules.monitoring.router import router as monitoring_router
 from flowcore.modules.nodes.registry import get_registry
 from flowcore.modules.nodes.router import router as nodes_router
 from flowcore.modules.queue.redis_streams import RedisStreamsQueue
+from flowcore.modules.queue.registry import WorkerRegistry
 from flowcore.modules.workflows.router import router as workflows_router
 from flowcore.modules.workspaces.router import router as workspaces_router
 
@@ -69,6 +70,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 name=process_name(),
                 streams=Streams(settings.queue_prefix),
                 block_ms=QUEUE_BLOCK_MS,
+                registry=WorkerRegistry(queue_redis, prefix=settings.queue_prefix),
             )
             consuming = asyncio.create_task(dispatcher.run())
             stack.push_async_callback(_stop_consuming, dispatcher, consuming)

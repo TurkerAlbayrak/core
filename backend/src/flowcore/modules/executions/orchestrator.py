@@ -34,7 +34,13 @@ from flowcore.modules.executions.state import (
     transition_execution,
     transition_node_run,
 )
-from flowcore.modules.executions.tasks import StartedTask, Task, TaskOutcome
+from flowcore.modules.executions.tasks import (
+    HIGH_PRIORITY,
+    Lane,
+    StartedTask,
+    Task,
+    TaskOutcome,
+)
 from flowcore.modules.nodes.base import ErrorKind, NodeError
 from flowcore.modules.nodes.registry import NodeRegistry
 from flowcore.modules.workflows.models import WorkflowVersion
@@ -79,8 +85,15 @@ class Orchestrator:
             logger.info("execution_started", execution_id=str(execution.id))
             return self._advance(execution, dag, runs)
 
-    async def begin(self, task: Task, *, worker_id: str) -> StartedTask | None:
-        """Mark a queued task as running; ``None`` means it must not run (any more)."""
+    async def begin(
+        self, task: Task, *, worker_id: str, takeover: bool = False
+    ) -> StartedTask | None:
+        """Mark a queued task as running; ``None`` means it must not run (any more).
+
+        With ``takeover`` the task was claimed from a worker that stopped while it ran:
+        a run that is still ``running`` starts again, on this worker, as the same
+        attempt. Without it, a running node run means a duplicate delivery.
+        """
         async with self._sessions() as session, session.begin():
             execution = await repository.lock_execution(session, task.execution_id)
             if execution is None or execution.status in EXECUTION_TERMINAL:
@@ -88,10 +101,22 @@ class Orchestrator:
             run = await repository.get_node_run(
                 session, task.execution_id, task.node_id, task.attempt
             )
-            if run is None or run.status is not NodeRunStatus.QUEUED or run.input is None:
-                return None  # delivered twice
+            if run is None or run.input is None:
+                return None
+            if run.status is NodeRunStatus.QUEUED:
+                transition_node_run(run, NodeRunStatus.RUNNING)
+            elif takeover and run.status is NodeRunStatus.RUNNING:
+                logger.warning(
+                    "node_run_taken_over",
+                    execution_id=str(task.execution_id),
+                    node_id=task.node_id,
+                    attempt=task.attempt,
+                    previous_worker=run.worker_id,
+                )
+                run.started_at = _now()
+            else:
+                return None  # delivered twice, or finished meanwhile
             dag = await self._dag(session, execution)
-            transition_node_run(run, NodeRunStatus.RUNNING)
             run.worker_id = worker_id
             node = dag.nodes[task.node_id]
             return StartedTask(
@@ -134,8 +159,7 @@ class Orchestrator:
                 retry.scheduled_at = now + timedelta(seconds=delay)
                 session.add(retry)
                 logger.info("node_retry_scheduled", node_id=run.node_id, attempt=retry.attempt)
-                node_type = dag.nodes[run.node_id].spec.type
-                return [Task(execution.id, run.node_id, retry.attempt, delay, node_type)]
+                return [_task(execution, dag, run.node_id, retry.attempt, delay)]
 
             runs = await repository.list_node_runs(session, execution.id)
             if outcome.error_kind is ErrorKind.TRANSIENT:
@@ -274,12 +298,12 @@ class Orchestrator:
         dag = await self._dag(session, execution)
         now = _now()
         return [
-            Task(
-                execution.id,
+            _task(
+                execution,
+                dag,
                 run.node_id,
                 run.attempt,
                 max(0.0, (run.scheduled_at - now).total_seconds()) if run.scheduled_at else 0,
-                dag.nodes[run.node_id].spec.type,
             )
             for run in queued
         ]
@@ -314,14 +338,25 @@ class Orchestrator:
                 _record_failure(run, exc.kind, str(exc), now)
                 _fail(execution, latest, run)
                 return []
-            tasks.append(
-                Task(execution.id, node_id, run.attempt, node_type=dag.nodes[node_id].spec.type)
-            )
+            tasks.append(_task(execution, dag, node_id, run.attempt))
 
         if all(run.status in NODE_RUN_TERMINAL for run in latest.values()):
             transition_execution(execution, ExecutionStatus.SUCCEEDED, now=now)
             logger.info("execution_succeeded", execution_id=str(execution.id))
         return tasks
+
+
+def _task(
+    execution: Execution, dag: CompiledDag, node_id: str, attempt: int, delay: float = 0
+) -> Task:
+    node = dag.nodes[node_id]
+    if node.node_class.long_running:
+        lane = Lane.LONG
+    elif execution.priority >= HIGH_PRIORITY:
+        lane = Lane.HIGH
+    else:
+        lane = Lane.DEFAULT
+    return Task(execution.id, node_id, attempt, delay, node.spec.type, lane)
 
 
 def _downstream(dag: CompiledDag, nodes: Collection[str]) -> set[str]:

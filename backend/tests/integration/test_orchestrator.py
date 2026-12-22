@@ -240,6 +240,24 @@ async def test_duplicate_outcome_and_second_start_change_nothing(
     assert len(runs) == 1
 
 
+async def test_a_takeover_restarts_a_running_task_on_the_new_worker(
+    committing_sessions: Sessions, orchestrator: Orchestrator
+) -> None:
+    definition = {"nodes": [node("start", "trigger.manual")], "edges": []}
+    execution_id = await create_execution(committing_sessions, definition)
+    (task,) = await orchestrator.start(execution_id)
+    assert await orchestrator.begin(task, worker_id="dead") is not None
+
+    assert await orchestrator.begin(task, worker_id="w2", takeover=True) is not None
+
+    _, (run,) = await load(committing_sessions, execution_id)
+    assert (run.status, run.attempt, run.worker_id) == (NodeRunStatus.RUNNING, 1, "w2")
+    outcome = TaskOutcome.succeeded({"ports": {"main": [{}]}, "metadata": {}})
+    await orchestrator.complete(task, outcome)
+    # A task that finished meanwhile is not run again, even when taken over.
+    assert await orchestrator.begin(task, worker_id="w3", takeover=True) is None
+
+
 async def test_version_that_no_longer_compiles_fails_at_start(
     committing_sessions: Sessions, orchestrator: Orchestrator
 ) -> None:

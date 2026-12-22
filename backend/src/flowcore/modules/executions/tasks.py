@@ -6,11 +6,24 @@ The orchestrator hands out :class:`Task`\ s, a dispatcher runs each one and repo
 
 import uuid
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 from flowcore.modules.executions.data import NodeInput
 from flowcore.modules.nodes.base import ErrorKind
 from flowcore.modules.nodes.registry import NodeClass
+
+
+class Lane(StrEnum):
+    """Which queue a task waits in (05-worker-queue.md, priority and fair distribution)."""
+
+    HIGH = "high"  # tasks of high-priority executions, read before the default lane
+    DEFAULT = "default"
+    LONG = "long"  # long-running node types, run by their own worker pool
+
+
+# Executions with this priority or above queue their tasks in the high lane.
+HIGH_PRIORITY = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +36,7 @@ class Task:
     delay_seconds: float = 0
     # Lets a dispatcher apply per-type limits before it loads anything for the task.
     node_type: str | None = None
+    lane: Lane = Lane.DEFAULT
 
 
 @dataclass(frozen=True, slots=True)

@@ -8,8 +8,9 @@ queues whatever that decides to run next. Several API processes share the work; 
 execution row lock keeps one writer per execution (ADR-0006).
 
 A message is acked only after its transaction committed and the tasks it produced
-were published. If the process stops between the two, the node runs stay ``queued``
-in the database; re-queuing those is part of crash recovery (day 11).
+were published. With a registry, the dispatcher beats like a worker does, and another
+API process takes over the messages it left pending when it stopped; handling one
+again is safe, as the orchestrator ignores what it already recorded.
 
 A retry waits for its backoff in the ``delayed`` sorted set, not in this process, so it
 survives a restart. Every dispatcher moves due messages to their stream; the move is
@@ -22,6 +23,7 @@ import contextlib
 import uuid
 from collections.abc import Collection, Sequence
 
+from flowcore import __version__
 from flowcore.core.logging import get_logger
 from flowcore.modules.executions import messages
 from flowcore.modules.executions.dispatcher import describe_error
@@ -29,11 +31,13 @@ from flowcore.modules.executions.messages import ORCHESTRATORS, MessageError, St
 from flowcore.modules.executions.orchestrator import Orchestrator
 from flowcore.modules.executions.tasks import Task
 from flowcore.modules.queue.base import Delivery, TaskQueue
-from flowcore.modules.queue.consumer import Consumer
+from flowcore.modules.queue.consumer import Consumer, Recovery
+from flowcore.modules.queue.registry import HEARTBEAT_INTERVAL_SECONDS, Heartbeat, WorkerRegistry
 
 logger = get_logger(__name__)
 
 _DUE_BATCH = 100
+RECOVERY_INTERVAL_SECONDS = 5.0
 
 
 class QueueDispatcher:
@@ -47,10 +51,28 @@ class QueueDispatcher:
         concurrency: int = 10,
         block_ms: int = 2000,
         delayed_poll_seconds: float = 0.5,
+        registry: WorkerRegistry | None = None,
+        heartbeat_seconds: float = HEARTBEAT_INTERVAL_SECONDS,
+        recovery_seconds: float = RECOVERY_INTERVAL_SECONDS,
     ) -> None:
         self.orchestrator = orchestrator
         self.queue = queue
+        self.name = name
         self.streams = streams or Streams()
+        recovery = (
+            Recovery(
+                registry.alive,
+                min_idle_ms=int(registry.ttl_seconds * 1000),
+                interval_seconds=recovery_seconds,
+            )
+            if registry is not None
+            else None
+        )
+        self._heartbeat = (
+            Heartbeat(registry, name, self._status, interval_seconds=heartbeat_seconds)
+            if registry is not None
+            else None
+        )
         self._consumers = [
             Consumer(
                 queue,
@@ -60,6 +82,7 @@ class QueueDispatcher:
                 name=name,
                 concurrency=concurrency,
                 block_ms=block_ms,
+                recovery=recovery,
             )
             for stream, handler in (
                 (self.streams.control, self._on_control),
@@ -79,12 +102,12 @@ class QueueDispatcher:
             if task.delay_seconds > 0:
                 await self.queue.schedule(
                     self.streams.delayed,
-                    self.streams.tasks,
+                    self.streams.tasks_for(task.lane),
                     message,
                     delay_seconds=task.delay_seconds,
                 )
             else:
-                await self.queue.publish(self.streams.tasks, message)
+                await self.queue.publish(self.streams.tasks_for(task.lane), message)
 
     async def retry(self, execution_id: uuid.UUID, nodes: Collection[str]) -> None:
         """Give a failed execution new attempts and queue the ones that can run now."""
@@ -96,9 +119,10 @@ class QueueDispatcher:
 
     async def run(self) -> None:
         """Read control messages and results and publish due retries until :meth:`aclose`."""
-        await asyncio.gather(
-            *(consumer.run() for consumer in self._consumers), self._publish_due_tasks()
-        )
+        loops = [consumer.run() for consumer in self._consumers]
+        if self._heartbeat is not None:
+            loops.append(self._heartbeat.run())
+        await asyncio.gather(*loops, self._publish_due_tasks())
 
     async def aclose(self) -> None:
         """Stop reading and let the messages being handled finish their transactions."""
@@ -107,6 +131,15 @@ class QueueDispatcher:
             consumer.stop()
         for consumer in self._consumers:
             await consumer.drain()
+        if self._heartbeat is not None:
+            await self._heartbeat.stop()
+
+    def _status(self) -> dict[str, str]:
+        return {
+            "role": "orchestrator",
+            "version": __version__,
+            "in_flight": str(sum(consumer.in_flight for consumer in self._consumers)),
+        }
 
     async def _publish_due_tasks(self) -> None:
         while not self._stopping.is_set():

@@ -34,6 +34,7 @@ def test_each_request_gets_a_working_session(database_url: str) -> None:
         "executions",
         "node_runs",
         "refresh_tokens",
+        "schedules",
         "users",
         "workflow_versions",
         "workflows",

@@ -128,10 +128,15 @@ async def test_publish_due_moves_more_than_one_batch(
 
 
 async def test_the_scheduler_process_moves_due_retries(
-    redis: Redis, key_prefix: str, monkeypatch: pytest.MonkeyPatch
+    redis: Redis, key_prefix: str, database_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(scheduler_module, "DELAYED_INTERVAL_SECONDS", 0.01)
-    settings = Settings(_env_file=None, environment=Environment.TEST, queue_prefix=key_prefix)
+    settings = Settings(
+        _env_file=None,
+        environment=Environment.TEST,
+        database_url=database_url,
+        queue_prefix=key_prefix,
+    )
     queue = RedisStreamsQueue(redis)
     stream = f"{key_prefix}:tasks:default"
     await queue.schedule(f"{key_prefix}:delayed", stream, {"n": "1"}, delay_seconds=0)

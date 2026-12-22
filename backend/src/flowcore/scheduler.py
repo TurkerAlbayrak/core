@@ -1,6 +1,7 @@
 """Scheduler process: ``python -m flowcore.scheduler`` (05-worker-queue.md, Scheduler).
 
-Moves delayed messages (retry backoffs) to their streams once they are due. Run two
+Moves delayed messages (retry backoffs) to their streams once they are due and starts
+the workflows whose schedules are due. Run two
 for availability: one leads, the other takes over within the lock's TTL when it dies.
 Stops on SIGTERM or SIGINT and hands leadership over at once.
 """
@@ -8,28 +9,38 @@ Stops on SIGTERM or SIGINT and hands leadership over at once.
 import asyncio
 import contextlib
 import signal
+import uuid
 from functools import partial
 
 from flowcore import __version__
 from flowcore.config import Settings, get_settings
+from flowcore.core.db import create_engine, create_sessionmaker
 from flowcore.core.logging import configure_logging, get_logger
 from flowcore.core.process import process_name
 from flowcore.core.redis import create_redis
-from flowcore.modules.executions.messages import Streams
+from flowcore.modules.executions.messages import Streams, start_message
 from flowcore.modules.queue.redis_streams import RedisStreamsQueue
 from flowcore.modules.scheduler.leader import LeaderLock
 from flowcore.modules.scheduler.service import Job, Scheduler, publish_due
+from flowcore.modules.triggers.service import start_due_schedules
 
 logger = get_logger(__name__)
 
 DELAYED_INTERVAL_SECONDS = 0.5
+SCHEDULES_INTERVAL_SECONDS = 1.0
 
 
 async def serve(settings: Settings, stop: asyncio.Event) -> None:
     """Run a scheduler until ``stop`` is set."""
-    redis = create_redis(settings.redis_url, timeout_seconds=settings.dependency_timeout_seconds)
+    timeout = settings.dependency_timeout_seconds
+    engine = create_engine(settings.database_url, timeout_seconds=timeout)
+    redis = create_redis(settings.redis_url, timeout_seconds=timeout)
     streams = Streams(settings.queue_prefix)
     queue = RedisStreamsQueue(redis)
+
+    async def submit(execution_id: uuid.UUID) -> None:
+        await queue.publish(streams.control, start_message(execution_id))
+
     scheduler = Scheduler(
         LeaderLock(redis, f"{settings.queue_prefix}:lock:scheduler", process_name()),
         [
@@ -37,6 +48,11 @@ async def serve(settings: Settings, stop: asyncio.Event) -> None:
                 "delayed",
                 partial(publish_due, queue, streams.delayed),
                 DELAYED_INTERVAL_SECONDS,
+            ),
+            Job(
+                "schedules",
+                partial(start_due_schedules, create_sessionmaker(engine), submit),
+                SCHEDULES_INTERVAL_SECONDS,
             ),
         ],
     )
@@ -48,6 +64,7 @@ async def serve(settings: Settings, stop: asyncio.Event) -> None:
         await scheduler.aclose()
         await running
         await redis.aclose()
+        await engine.dispose()
 
 
 async def _main() -> None:

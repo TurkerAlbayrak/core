@@ -22,6 +22,7 @@ from flowcore.modules.executions.models import (
 )
 from flowcore.modules.executions.state import ExecutionStatus
 from flowcore.modules.workflows import service as workflows
+from flowcore.modules.workflows.models import WorkflowVersion
 from flowcore.modules.workspaces.service import Access
 
 logger = get_logger(__name__)
@@ -47,31 +48,48 @@ async def execute_workflow(
     payload: dict[str, Any],
     idempotency_key: str | None,
 ) -> tuple[Execution, bool]:
-    """Record a pending execution of the active version; ``True`` if it is new.
+    """Record a pending execution of the active version; ``True`` if it is new."""
+    _, version = await workflows.get_workflow(session, access, workflow_id)
+    if version is None:  # pragma: no cover - every workflow is created with a version
+        raise ConflictError("Workflow has no version to run", code="workflow.no_version")
+    return await record_execution(
+        session,
+        version,
+        workspace_id=access.workspace.id,
+        trigger_type=TriggerType.MANUAL,
+        payload=payload,
+        idempotency_key=idempotency_key,
+        created_by=access.actor_id,
+    )
+
+
+async def record_execution(
+    session: AsyncSession,
+    version: WorkflowVersion,
+    *,
+    workspace_id: uuid.UUID,
+    trigger_type: TriggerType,
+    payload: dict[str, Any],
+    idempotency_key: str | None,
+    created_by: uuid.UUID | None = None,
+) -> tuple[Execution, bool]:
+    """Commit a pending execution of ``version``; ``True`` if it is new.
 
     The same idempotency key with the same request returns the earlier execution, so a
     client may safely retry; reusing a key for a different request is a conflict.
     """
-    workflow, version = await workflows.get_workflow(session, access, workflow_id)
-    if version is None:  # pragma: no cover - every workflow is created with a version
-        raise ConflictError("Workflow has no version to run", code="workflow.no_version")
-
     if idempotency_key is not None:
-        existing = await repository.get_by_idempotency_key(
-            session, access.workspace.id, idempotency_key
-        )
+        existing = await repository.get_by_idempotency_key(session, workspace_id, idempotency_key)
         if existing is not None:
-            return _replayed(existing, workflow_id, payload), False
+            return _replayed(existing, version.workflow_id, payload), False
 
-    execution = Execution(
-        workspace_id=access.workspace.id,
-        workflow_id=workflow.id,
-        workflow_version_id=version.id,
-        status=ExecutionStatus.PENDING,
-        trigger_type=TriggerType.MANUAL,
+    execution = new_execution(
+        version,
+        workspace_id=workspace_id,
+        trigger_type=trigger_type,
+        payload=payload,
         idempotency_key=idempotency_key,
-        input=payload,
-        created_by=access.actor_id,
+        created_by=created_by,
     )
     session.add(execution)
     try:
@@ -81,15 +99,40 @@ async def execute_workflow(
         await session.rollback()
         if idempotency_key is None:  # pragma: no cover - the only unique key a row can break
             raise
-        existing = await repository.get_by_idempotency_key(
-            session, access.workspace.id, idempotency_key
-        )
+        existing = await repository.get_by_idempotency_key(session, workspace_id, idempotency_key)
         if existing is None:  # pragma: no cover - the winner has committed
             raise
-        return _replayed(existing, workflow_id, payload), False
+        return _replayed(existing, version.workflow_id, payload), False
     await session.refresh(execution)
-    logger.info("execution_created", execution_id=str(execution.id), version=version.number)
+    logger.info(
+        "execution_created",
+        execution_id=str(execution.id),
+        version=version.number,
+        trigger=trigger_type,
+    )
     return execution, True
+
+
+def new_execution(
+    version: WorkflowVersion,
+    *,
+    workspace_id: uuid.UUID,
+    trigger_type: TriggerType,
+    payload: dict[str, Any],
+    idempotency_key: str | None = None,
+    created_by: uuid.UUID | None = None,
+) -> Execution:
+    """A pending execution of ``version``, not yet added to a session."""
+    return Execution(
+        workspace_id=workspace_id,
+        workflow_id=version.workflow_id,
+        workflow_version_id=version.id,
+        status=ExecutionStatus.PENDING,
+        trigger_type=trigger_type,
+        idempotency_key=idempotency_key,
+        input=payload,
+        created_by=created_by,
+    )
 
 
 def _replayed(existing: Execution, workflow_id: uuid.UUID, payload: dict[str, Any]) -> Execution:

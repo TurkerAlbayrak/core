@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     access_token_ttl_seconds: int = Field(default=15 * 60, gt=0)
     refresh_token_ttl_seconds: int = Field(default=14 * 24 * 60 * 60, gt=0)
 
-    # Nodes that open network connections (HTTP Request, PostgreSQL, Redis) only
+    # Nodes that open network connections (HTTP Request, PostgreSQL, Redis, SMTP) only
     # reach public internet addresses. Networks listed here are reachable too, e.g.
     # '["127.0.0.1/32"]' for a local test server. The name predates the other nodes.
     http_node_allowed_networks: list[IPvAnyNetwork] = Field(default_factory=list)

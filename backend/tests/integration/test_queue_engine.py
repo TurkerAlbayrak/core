@@ -7,6 +7,7 @@ exactly as separate processes would.
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import replace
 from typing import ClassVar
 
 import pytest
@@ -14,12 +15,13 @@ from redis.asyncio import Redis
 
 from flowcore.models import Execution
 from flowcore.modules.executions import messages
-from flowcore.modules.executions.messages import ORCHESTRATORS, WORKERS, Streams
+from flowcore.modules.executions.messages import ORCHESTRATORS, WORKERS, WORKERS_LONG, Streams
 from flowcore.modules.executions.orchestrator import Orchestrator
 from flowcore.modules.executions.queue_dispatcher import QueueDispatcher
 from flowcore.modules.executions.runner import execute_node
 from flowcore.modules.executions.state import EXECUTION_TERMINAL, ExecutionStatus, NodeRunStatus
-from flowcore.modules.executions.worker import Worker
+from flowcore.modules.executions.tasks import Lane
+from flowcore.modules.executions.worker import MAX_DELIVERIES, Worker, WorkerPool
 from flowcore.modules.nodes.base import (
     EmptyConfig,
     ErrorKind,
@@ -33,6 +35,7 @@ from flowcore.modules.nodes.base import (
 from flowcore.modules.nodes.builtin import BUILTIN_NODES
 from flowcore.modules.nodes.registry import NodeRegistry
 from flowcore.modules.queue.redis_streams import RedisStreamsQueue
+from flowcore.modules.queue.registry import WorkerRegistry
 from tests.engine import Sessions, create_execution, edge, load, node, statuses
 
 pytestmark = pytest.mark.integration
@@ -79,6 +82,29 @@ class CountingNode(_TestNode):
         return NodeResult.main(items)
 
 
+class HangOnceNode(_TestNode):
+    """Hangs on the first worker that runs it, succeeds on any later run."""
+
+    type = "data.test_hang_once"
+    started: ClassVar[asyncio.Event]
+    runs: ClassVar[list[str]]
+
+    async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult:
+        self.runs.append(ctx.idempotency_key)
+        if len(self.runs) == 1:
+            self.started.set()
+            await asyncio.Event().wait()  # until the worker is killed
+        return NodeResult.main([{"runs": len(self.runs)}])
+
+
+class LongNode(_TestNode):
+    type = "data.test_long"
+    long_running = True
+
+    async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult:
+        return NodeResult.main([{"long": True}])
+
+
 class BlockingNode(_TestNode):
     type = "data.test_blocking"
     started: ClassVar[asyncio.Event]
@@ -100,7 +126,9 @@ def streams(key_prefix: str) -> Streams:
 @pytest.fixture
 def orchestrator(committing_sessions: Sessions) -> Orchestrator:
     registry = NodeRegistry()
-    registry.register_all([*BUILTIN_NODES, BarrierNode, FlakyNode, BlockingNode, CountingNode])
+    registry.register_all(
+        [*BUILTIN_NODES, BarrierNode, FlakyNode, BlockingNode, CountingNode, HangOnceNode, LongNode]
+    )
     return Orchestrator(committing_sessions, registry)
 
 
@@ -115,8 +143,17 @@ async def dispatcher(
     await running
 
 
+@pytest.fixture
+def registry(redis: Redis, key_prefix: str) -> WorkerRegistry:
+    return WorkerRegistry(redis, prefix=key_prefix, ttl_seconds=0.3)
+
+
 def make_dispatcher(
-    orchestrator: Orchestrator, redis: Redis, streams: Streams, name: str
+    orchestrator: Orchestrator,
+    redis: Redis,
+    streams: Streams,
+    name: str,
+    registry: WorkerRegistry | None = None,
 ) -> QueueDispatcher:
     return QueueDispatcher(
         orchestrator,
@@ -125,23 +162,32 @@ def make_dispatcher(
         streams=streams,
         block_ms=50,
         delayed_poll_seconds=0.02,
+        registry=registry,
+        heartbeat_seconds=0.05,
+        recovery_seconds=0.05,
     )
 
 
 @pytest.fixture
 async def start_worker(
-    orchestrator: Orchestrator, redis: Redis, streams: Streams
+    orchestrator: Orchestrator, redis: Redis, streams: Streams, registry: WorkerRegistry
 ) -> AsyncIterator[StartWorker]:
     started: list[tuple[Worker, asyncio.Task[None]]] = []
 
-    async def start(worker_id: str, *, concurrency: int = 10) -> Worker:
+    async def start(
+        worker_id: str, *, concurrency: int = 10, pool: WorkerPool = WorkerPool.DEFAULT
+    ) -> Worker:
         worker = Worker(
             orchestrator,
             RedisStreamsQueue(redis),
             worker_id=worker_id,
+            registry=registry,
             streams=streams,
+            pool=pool,
             concurrency=concurrency,
             block_ms=50,
+            heartbeat_seconds=0.05,
+            recovery_seconds=0.05,
         )
         started.append((worker, asyncio.create_task(worker.run())))
         return worker
@@ -368,6 +414,189 @@ async def test_unreadable_messages_are_dropped_without_stopping_anyone(
             await asyncio.sleep(0.02)
         else:
             raise AssertionError(f"Messages left pending on {stream}")
+
+
+async def kill(worker: Worker) -> None:
+    """Stop a worker the way a crash does: nothing is acked, unregistered or reported."""
+    worker.stop()
+    assert worker._beating is not None
+    worker._beating.cancel()
+    for handler in list(worker._consumer._running):
+        handler.cancel()
+    await asyncio.sleep(0.01)
+
+
+async def test_a_task_of_a_killed_worker_is_taken_over_and_the_execution_finishes(
+    committing_sessions: Sessions,
+    dispatcher: QueueDispatcher,
+    start_worker: StartWorker,
+    registry: WorkerRegistry,
+) -> None:
+    HangOnceNode.started = asyncio.Event()
+    HangOnceNode.runs = []
+    doomed = await start_worker("worker-a")
+    definition = {
+        "nodes": [
+            node("start", "trigger.manual"),
+            node("work", "data.test_hang_once"),
+            node("after", "data.transform", {"set": {"done": True}}),
+        ],
+        "edges": [edge("start", "work"), edge("work", "after")],
+    }
+    execution_id = await create_execution(committing_sessions, definition)
+    await dispatcher.submit(execution_id)
+    await asyncio.wait_for(HangOnceNode.started.wait(), timeout=5)
+
+    await kill(doomed)
+    await start_worker("worker-b")
+    execution = await wait_until_finished(committing_sessions, execution_id)
+
+    assert execution.status is ExecutionStatus.SUCCEEDED, execution.error
+    _, runs = await load(committing_sessions, execution_id)
+    work = next(run for run in runs if run.node_id == "work")
+    assert (work.attempt, work.worker_id) == (1, "worker-b")  # the same attempt, again
+    assert HangOnceNode.runs == [f"{execution_id}:work:1"] * 2
+    assert statuses(runs)["after"] is NodeRunStatus.SUCCEEDED
+    assert await registry.alive(["worker-a", "worker-b"]) == {"worker-b"}
+
+
+@pytest.mark.parametrize("begun", [True, False])
+async def test_a_task_whose_workers_keep_dying_fails_as_transient(
+    begun: bool,
+    committing_sessions: Sessions,
+    orchestrator: Orchestrator,
+    dispatcher: QueueDispatcher,
+    start_worker: StartWorker,
+    redis: Redis,
+    streams: Streams,
+) -> None:
+    definition = {
+        "nodes": [
+            node("start", "trigger.manual"),
+            node("work", "data.transform", {"set": {"x": 1}}),
+        ],
+        "edges": [edge("start", "work")],
+    }
+    execution_id = await create_execution(committing_sessions, definition)
+    [trigger] = await orchestrator.start(execution_id)
+    started = await orchestrator.begin(trigger, worker_id="test")
+    assert started is not None
+    [work] = await orchestrator.complete(trigger, await execute_node(started, trigger))
+    if begun:  # else they died before marking the node run as running
+        assert await orchestrator.begin(work, worker_id="dead") is not None
+    # The message as it looks after earlier workers died with it MAX_DELIVERIES times.
+    queue = RedisStreamsQueue(redis)
+    await queue.ensure_group(streams.tasks, WORKERS)
+    await queue.publish(streams.tasks, messages.task_message(work))
+    await queue.consume(streams.tasks, WORKERS, "dead", count=1, block_ms=100)
+    pending = await queue.pending(streams.tasks, WORKERS, min_idle_ms=0, count=1)
+    for _ in range(MAX_DELIVERIES - 1):
+        pending = [
+            replace(entry, deliveries=delivery.deliveries)
+            for entry, delivery in zip(
+                pending,
+                await queue.claim(streams.tasks, WORKERS, "dead", pending, min_idle_ms=0),
+                strict=True,
+            )
+        ]
+
+    await start_worker("worker-b")
+    execution = await wait_until_finished(committing_sessions, execution_id)
+
+    assert execution.status is ExecutionStatus.FAILED
+    _, runs = await load(committing_sessions, execution_id)
+    work_run = next(run for run in runs if run.node_id == "work")
+    assert work_run.error is not None
+    assert work_run.error["kind"] == ErrorKind.TRANSIENT
+    assert "stopped 3 times" in work_run.error["message"]
+
+
+async def test_high_priority_tasks_go_through_the_high_lane(
+    committing_sessions: Sessions,
+    dispatcher: QueueDispatcher,
+    start_worker: StartWorker,
+    redis: Redis,
+    streams: Streams,
+) -> None:
+    await start_worker("worker-a")
+    definition = {
+        "nodes": [
+            node("start", "trigger.manual"),
+            node("shape", "data.transform", {"set": {"x": 1}}),
+        ],
+        "edges": [edge("start", "shape")],
+    }
+    execution_id = await create_execution(committing_sessions, definition, priority=7)
+    await dispatcher.submit(execution_id)
+
+    execution = await wait_until_finished(committing_sessions, execution_id)
+
+    assert execution.status is ExecutionStatus.SUCCEEDED, execution.error
+    assert await redis.xlen(streams.tasks_for(Lane.HIGH)) == 2
+    assert await redis.xlen(streams.tasks) == 0
+
+
+async def test_long_running_nodes_wait_for_the_long_pool(
+    committing_sessions: Sessions,
+    dispatcher: QueueDispatcher,
+    start_worker: StartWorker,
+    redis: Redis,
+    streams: Streams,
+) -> None:
+    await start_worker("worker-a")  # the default pool never takes the long task
+    definition = {
+        "nodes": [node("start", "trigger.manual"), node("crunch", "data.test_long")],
+        "edges": [edge("start", "crunch")],
+    }
+    execution_id = await create_execution(committing_sessions, definition)
+    await dispatcher.submit(execution_id)
+    for _ in range(250):
+        if await redis.exists(streams.tasks_for(Lane.LONG)):
+            break
+        await asyncio.sleep(0.02)
+    await asyncio.sleep(0.2)
+    execution, _ = await load(committing_sessions, execution_id)
+    assert execution.status is ExecutionStatus.RUNNING
+
+    await start_worker("worker-long", pool=WorkerPool.LONG)
+    execution = await wait_until_finished(committing_sessions, execution_id)
+
+    assert execution.status is ExecutionStatus.SUCCEEDED, execution.error
+    _, runs = await load(committing_sessions, execution_id)
+    workers = {run.node_id: run.worker_id for run in runs}
+    assert workers == {"start": "worker-a", "crunch": "worker-long"}
+    groups = await redis.xinfo_groups(streams.tasks_for(Lane.LONG))
+    assert [group["name"] for group in groups] == [WORKERS_LONG]
+
+
+async def test_results_left_by_a_stopped_api_process_are_handled_by_another(
+    committing_sessions: Sessions,
+    orchestrator: Orchestrator,
+    start_worker: StartWorker,
+    redis: Redis,
+    streams: Streams,
+    registry: WorkerRegistry,
+) -> None:
+    definition = {"nodes": [node("start", "trigger.manual")], "edges": []}
+    execution_id = await create_execution(committing_sessions, definition)
+    queue = RedisStreamsQueue(redis)
+    await queue.ensure_group(streams.control, ORCHESTRATORS)
+    await queue.publish(streams.control, messages.start_message(execution_id))
+    # An API process read the start message, then died before handling it.
+    await queue.consume(streams.control, ORCHESTRATORS, "api-dead", count=1, block_ms=100)
+    await start_worker("worker-a")
+
+    survivor = make_dispatcher(orchestrator, redis, streams, "api-2", registry)
+    running = asyncio.create_task(survivor.run())
+    try:
+        execution = await wait_until_finished(committing_sessions, execution_id)
+        assert await registry.alive(["api-2"]) == {"api-2"}
+    finally:
+        await survivor.aclose()
+        await running
+
+    assert execution.status is ExecutionStatus.SUCCEEDED, execution.error
+    assert await registry.alive(["api-2"]) == set()  # unregistered on shutdown
 
 
 class LimitedNode(_TestNode):

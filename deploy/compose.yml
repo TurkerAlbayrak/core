@@ -80,6 +80,22 @@ services:
     # Matches the shutdown grace period (30 s by default) plus time to close cleanly.
     stop_grace_period: 40s
 
+  # Runs only long-running node types, so they never hold up the other tasks.
+  worker-long:
+    build:
+      context: ../backend
+    command: ["python", "-m", "flowcore.worker"]
+    environment:
+      <<: *backend-env
+      FLOWCORE_WORKER_POOL: long
+      FLOWCORE_WORKER_CONCURRENCY: ${WORKER_LONG_CONCURRENCY:-2}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    stop_grace_period: 40s
+
 volumes:
   postgres-data:
   redis-data:

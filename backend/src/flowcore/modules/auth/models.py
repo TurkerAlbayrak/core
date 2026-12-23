@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, true
+from sqlalchemy import ForeignKey, false, true
 from sqlalchemy.dialects.postgresql import CITEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -18,6 +18,9 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     password_hash: Mapped[str]
     display_name: Mapped[str]
     is_active: Mapped[bool] = mapped_column(default=True, server_default=true())
+    # Sees and runs the whole installation (/api/v1/system/...), not a workspace role.
+    # Granted only in the database: UPDATE users SET is_platform_admin = true WHERE ...
+    is_platform_admin: Mapped[bool] = mapped_column(default=False, server_default=false())
 
 
 class RefreshToken(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):

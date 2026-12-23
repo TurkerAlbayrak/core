@@ -10,8 +10,10 @@ class TaskQueue(Protocol):
     async def consume(self, stream: str, group: str, consumer: str,
                       count: int, block_ms: int) -> list[Delivery]: ...
     async def ack(self, stream: str, group: str, delivery_id: str) -> None: ...
-    async def claim_stale(self, stream: str, group: str, consumer: str,
-                          min_idle_ms: int, count: int) -> list[Delivery]: ...
+    async def pending(self, stream: str, group: str,
+                      min_idle_ms: int, count: int) -> list[Pending]: ...
+    async def claim(self, stream: str, group: str, consumer: str,
+                    pending: Sequence[Pending], min_idle_ms: int) -> list[Delivery]: ...
     async def schedule(self, msg: Message, run_at: datetime) -> None: ...   # gecikmeli
     async def dead_letter(self, delivery: Delivery, reason: str) -> None: ...
 ```
@@ -27,8 +29,8 @@ class TaskQueue(Protocol):
 | `fc:control` | Stream | `orchestrators` | execution.start, approval.decided, cancel |
 | `fc:delayed` | Sorted set | — | score = epoch ms; retry, wait, timeout |
 | ~~`fc:dlq`~~ | — | — | DLQ PostgreSQL'de `dead_letters` tablosunda tutulur (aşağıya bakın) |
-| `fc:worker:{id}` | Hash, TTL 15 sn | — | Heartbeat: host, pid, pools, capacity, in_flight, cpu, mem |
-| `fc:workers` | Set | — | Kayıtlı worker id'leri |
+| `fc:worker:{id}` | Hash, TTL 15 sn | — | Heartbeat: rol, havuz, sürüm, capacity, in_flight, cpu, mem (id = `host:pid`) |
+| `fc:workers` | Sorted set | — | Worker ve orchestrator id'leri, skor = son heartbeat (ms); bir günden eski olanlar silinir |
 | `fc:cancel:{execution_id}` | String, TTL | — | İptal sinyali |
 | `fc:lock:scheduler` | String (SET NX PX) | — | Scheduler lider kilidi |
 | `fc:events:{workspace_id}` | Pub/Sub | — | UI olayları |
@@ -44,7 +46,7 @@ flowchart TD
     C -- hayır --> D{Boş kapasite var mı?}
     D -- hayır --> C
     D -- evet --> E[XREADGROUP<br/>high, sonra default<br/>BLOCK 2s]
-    E -- mesaj yok --> F[XAUTOCLAIM<br/>sahipsiz görevler]
+    E -- mesaj yok --> F[XPENDING + XCLAIM<br/>sahibi ölmüş görevler]
     F --> C
     E -- mesaj --> G[node_run yükle]
     F -- mesaj --> G
@@ -64,8 +66,9 @@ flowchart TD
 
 - **Eşzamanlılık:** worker tek süreçte `asyncio` ile `concurrency` (varsayılan 10) görev çalıştırır. CPU-yoğun node'lar `long` havuzuna yönlendirilir ve process pool kullanır.
 - **Heartbeat:** 5 sn'de bir `HSET` + `EXPIRE 15`. Heartbeat'i olmayan worker `GET /api/v1/system/workers`'da `offline` görünür.
-- **Lease:** bir görev `min_idle = node_timeout + 2 × heartbeat` süresince ack'lenmezse başka worker `XAUTOCLAIM` ile alır.
-- **Bayat görev kontrolü:** worker görevi almadan önce `node_runs` satırının `attempt`'i ve durumu mesajla eşleşiyor mu bakar; eşleşmiyorsa (iptal, daha yeni attempt, zaten tamamlanmış) ack'leyip atlar.
+- **Lease:** okuyucu 5 sn'de bir grubun en az 15 sn (heartbeat TTL'i) ack'lenmemiş mesajlarını `XPENDING` ile listeler; sahibinin heartbeat'i yoksa (ya da sahibi kendisiyse ve mesajı şu an işlemiyorsa) `XCLAIM` ile alır. `XAUTOCLAIM` yerine bu yol seçildi: süreye bakan `XAUTOCLAIM`, timeout'u uzun bir node'u çalıştıran canlı worker'ın görevini de alırdı. İki okuyucu aynı mesajı isterse `XCLAIM`'in `min_idle` kontrolü yalnızca birine verir.
+- **Devralma:** devralınan görevin node run'ı `running` ise aynı attempt yeni worker'da baştan çalışır (`worker_id` güncellenir, `idempotency_key` aynı kalır). Teslim sayısı 3'ü aşan görev çalıştırılmaz; `transient` hata olarak kaydedilir, böylece retry politikası ve DLQ devreye girer (worker'ı her seferinde düşüren zehirli görev sonsuza dek dönmez).
+- **Bayat görev kontrolü:** worker görevi almadan önce `node_runs` satırının `attempt`'i ve durumu mesajla eşleşiyor mu bakar; eşleşmiyorsa (iptal, daha yeni attempt, zaten tamamlanmış; devralma değilse `running`) ack'leyip atlar.
 
 ## Teslim garantisi ve idempotency
 
@@ -100,7 +103,9 @@ flowchart LR
 
 ## Öncelik ve adil dağıtım
 
-- Worker her döngüde önce `high`'tan okur; boşsa `default`'a geçer. Açlığı önlemek için her 10 okumadan 1'i `default`'tan başlar.
+- Önceliği 5 ve üstü olan execution'ların görevleri `high`'a, `long_running` node tipleri `long`'a, diğerleri `default`'a gider.
+- Worker her döngüde önce `high`'tan beklemeden okur; boşsa `default`'tan okur ve yalnızca orada `BLOCK` ile bekler (bekleme sırasında gelen `high` mesajı en fazla bir okuma süresi, 2 sn, gecikir). Açlığı önlemek için her 10 okumadan 1'i `default`'tan başlar.
+- `long` şeridini yalnızca `FLOWCORE_WORKER_POOL=long` ile başlayan worker'lar (`workers-long` grubu) okur.
 - Workspace kotası (Faz 5): orchestrator, workspace'in `running` execution sayısı `concurrency_limit`'e ulaştıysa yeni execution'ı `pending`'de tutar; biri bittiğinde sıradakini başlatır.
 
 ## Scheduler

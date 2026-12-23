@@ -6,7 +6,7 @@ from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from flowcore.core.deps import SessionDep, SettingsDep
-from flowcore.core.errors import UnauthorizedError
+from flowcore.core.errors import ForbiddenError, UnauthorizedError
 from flowcore.modules.auth import service
 from flowcore.modules.auth.models import User
 
@@ -26,3 +26,12 @@ async def get_current_user(
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+async def get_platform_admin(user: CurrentUser) -> User:
+    if not user.is_platform_admin:
+        raise ForbiddenError("Only platform admins may do this", code="auth.not_platform_admin")
+    return user
+
+
+PlatformAdmin = Annotated[User, Depends(get_platform_admin)]

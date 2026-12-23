@@ -6,13 +6,14 @@ other consumer of that group and stays in the group's pending list until acked.
 
 import json
 import time
+from collections.abc import Sequence
 from typing import Any, cast
 
 from redis.asyncio import Redis
 from redis.exceptions import ResponseError
 
 from flowcore.core.logging import get_logger
-from flowcore.modules.queue.base import Delivery, Message
+from flowcore.modules.queue.base import Delivery, Message, Pending
 
 logger = get_logger(__name__)
 
@@ -93,14 +94,14 @@ class RedisStreamsQueue:
     async def consume(
         self, stream: str, group: str, consumer: str, *, count: int, block_ms: int
     ) -> list[Delivery]:
-        if count < 1 or block_ms < 1:
-            # BLOCK 0 would wait forever and shutdown could never interrupt it.
-            raise ValueError("count and block_ms must be positive")
+        if count < 1 or block_ms < 0:
+            raise ValueError("count must be positive and block_ms not negative")
+        # BLOCK 0 would wait forever, so no wait at all means sending no BLOCK.
         # With decode_responses=True: [[stream, [(id, {field: value})]]], or None.
         response: list[tuple[str, list[tuple[str, dict[str, str]]]]] | None = cast(
             Any,
             await self._redis.xreadgroup(
-                group, consumer, {stream: ">"}, count=count, block=block_ms
+                group, consumer, {stream: ">"}, count=count, block=block_ms or None
             ),
         )
         return [
@@ -111,6 +112,49 @@ class RedisStreamsQueue:
 
     async def ack(self, stream: str, group: str, delivery_id: str) -> None:
         await self._redis.xack(stream, group, delivery_id)
+
+    async def pending(
+        self, stream: str, group: str, *, min_idle_ms: int, count: int, after: str | None = None
+    ) -> list[Pending]:
+        rows: list[dict[str, Any]] = await self._redis.xpending_range(
+            stream,
+            group,
+            min="-" if after is None else f"({after}",
+            max="+",
+            count=count,
+            idle=min_idle_ms,
+        )
+        return [
+            Pending(
+                id=row["message_id"],
+                consumer=row["consumer"],
+                idle_ms=row["time_since_delivered"],
+                deliveries=row["times_delivered"],
+            )
+            for row in rows
+        ]
+
+    async def claim(
+        self,
+        stream: str,
+        group: str,
+        consumer: str,
+        pending: Sequence[Pending],
+        *,
+        min_idle_ms: int,
+    ) -> list[Delivery]:
+        if not pending:
+            return []
+        # XCLAIM counts the hand-over as one more delivery.
+        deliveries = {entry.id: entry.deliveries + 1 for entry in pending}
+        entries: list[tuple[str, dict[str, str] | None]] = cast(
+            Any, await self._redis.xclaim(stream, group, consumer, min_idle_ms, list(deliveries))
+        )
+        return [
+            Delivery(stream=stream, id=entry_id, message=fields, deliveries=deliveries[entry_id])
+            for entry_id, fields in entries
+            if fields is not None  # trimmed from the stream (Redis < 7 still returns it)
+        ]
 
     async def schedule(
         self, delayed: str, stream: str, message: Message, *, delay_seconds: float

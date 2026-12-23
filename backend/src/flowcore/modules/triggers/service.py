@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from flowcore.core.errors import NotFoundError, UnprocessableError
@@ -125,7 +126,8 @@ async def record_due_schedules(
 
     Due rows are locked with SKIP LOCKED, so two schedulers that overlap while the
     leadership changes never take the same schedule; the idempotency key
-    ``schedule:{id}:{time}`` would also refuse a second execution of the same run.
+    ``schedule:{id}:{time}`` would also refuse a second execution of the same run. Such a
+    run is skipped on its own: it must not hold up the other due schedules.
     """
     now = now or _now()
     started: list[Execution] = []
@@ -158,10 +160,13 @@ async def record_due_schedules(
                 payload={**schedule.input, "scheduled_at": fire_at.isoformat()},
                 idempotency_key=f"schedule:{schedule.id}:{fire_at.isoformat()}",
             )
-            session.add(execution)
+            try:
+                async with session.begin_nested():
+                    session.add(execution)
+            except IntegrityError:
+                logger.warning("schedule_run_exists", schedule_id=str(schedule.id))
+                continue
             started.append(execution)
-        await session.flush()  # assigns the ids
-        for execution in started:
             logger.info("schedule_fired", execution_id=str(execution.id))
     return [execution.id for execution in started]
 

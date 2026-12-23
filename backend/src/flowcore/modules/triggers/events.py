@@ -48,7 +48,10 @@ async def publish(
     payload: dict[str, Any],
     idempotency_key: str | None,
 ) -> list[tuple[Execution, bool]]:
-    """Record an execution per listener; each with ``True`` if it is new."""
+    """Record an execution per listener; each with ``True`` if it is new.
+
+    One transaction: an error, e.g. a key used for another payload, starts none of them.
+    """
     versions = await listeners(session, access.workspace.id, event)
     started = []
     for version in versions:
@@ -66,7 +69,9 @@ async def publish(
                 payload=payload,
                 idempotency_key=key,
                 created_by=access.actor_id,
+                commit=False,
             )
         )
+    await session.commit()
     logger.info("event_published", event_name=event, listeners=len(started))
     return started

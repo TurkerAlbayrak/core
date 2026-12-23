@@ -9,8 +9,17 @@ from httpx2 import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from flowcore.models import Execution, Schedule, User, Workspace, WorkspaceRole
+from flowcore.models import (
+    Execution,
+    Schedule,
+    User,
+    Workflow,
+    WorkflowVersion,
+    Workspace,
+    WorkspaceRole,
+)
 from flowcore.modules.executions.models import TriggerType
+from flowcore.modules.executions.service import new_execution
 from flowcore.modules.triggers.service import record_due_schedules, start_due_schedules
 from tests.engine import Sessions
 from tests.factories import make_member, make_user, make_workflow, make_workspace
@@ -188,6 +197,37 @@ async def test_a_due_schedule_starts_its_workflow_and_moves_on(
     assert stored.last_run_at == datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
     assert stored.next_run_at == datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
     assert await record_due_schedules(committing_sessions, now=NOW) == []  # not due again
+
+
+async def test_a_run_that_already_exists_does_not_hold_up_other_schedules(
+    committing_sessions: Sessions,
+) -> None:
+    taken = await make_schedule(committing_sessions)
+    other = await make_schedule(committing_sessions)
+    async with committing_sessions() as session, session.begin():
+        workflow = await session.get(Workflow, taken.workflow_id)
+        assert workflow is not None
+        version = await session.get(WorkflowVersion, workflow.active_version_id)
+        assert version is not None
+        session.add(  # e.g. started by hand with the same Idempotency-Key
+            new_execution(
+                version,
+                workspace_id=taken.workspace_id,
+                trigger_type=TriggerType.MANUAL,
+                payload={},
+                idempotency_key=f"schedule:{taken.id}:2026-12-22T09:00:00+00:00",
+            )
+        )
+
+    [execution_id] = await record_due_schedules(committing_sessions, now=NOW)
+
+    async with committing_sessions() as session:
+        execution = await session.get(Execution, execution_id)
+        stored = [await session.get(Schedule, s.id) for s in (taken, other)]
+    assert execution is not None
+    assert execution.workflow_id == other.workflow_id
+    ten = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
+    assert [s.next_run_at for s in stored if s is not None] == [ten, ten]  # neither is stuck
 
 
 async def test_missed_runs_are_not_replayed(committing_sessions: Sessions) -> None:

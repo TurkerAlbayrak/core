@@ -72,11 +72,13 @@ async def record_execution(
     payload: dict[str, Any],
     idempotency_key: str | None,
     created_by: uuid.UUID | None = None,
+    commit: bool = True,
 ) -> tuple[Execution, bool]:
     """Commit a pending execution of ``version``; ``True`` if it is new.
 
     The same idempotency key with the same request returns the earlier execution, so a
-    client may safely retry; reusing a key for a different request is a conflict.
+    client may safely retry; reusing a key for a different request is a conflict. With
+    ``commit=False`` the caller commits, to record several executions together.
     """
     if idempotency_key is not None:
         existing = await repository.get_by_idempotency_key(session, workspace_id, idempotency_key)
@@ -91,18 +93,20 @@ async def record_execution(
         idempotency_key=idempotency_key,
         created_by=created_by,
     )
-    session.add(execution)
     try:
-        await session.commit()
+        # A savepoint: undoing it keeps the caller's objects loaded and its transaction open.
+        async with session.begin_nested():
+            session.add(execution)
     except IntegrityError:
         # A concurrent request with the same key won the race.
-        await session.rollback()
         if idempotency_key is None:  # pragma: no cover - the only unique key a row can break
             raise
         existing = await repository.get_by_idempotency_key(session, workspace_id, idempotency_key)
         if existing is None:  # pragma: no cover - the winner has committed
             raise
         return _replayed(existing, version.workflow_id, payload), False
+    if commit:
+        await session.commit()
     await session.refresh(execution)
     logger.info(
         "execution_created",

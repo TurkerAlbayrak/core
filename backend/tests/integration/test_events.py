@@ -1,5 +1,6 @@
 """HTTP events: one publish starts every active workflow listening to it."""
 
+import asyncio
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -7,11 +8,17 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from httpx2 import AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from flowcore.models import User, Workflow, Workspace, WorkspaceRole
+from flowcore.core.errors import ConflictError
+from flowcore.models import Execution, User, Workflow, Workspace, WorkspaceRole
 from flowcore.modules.executions.router import get_dispatcher
+from flowcore.modules.triggers import events
+from flowcore.modules.workspaces.service import Access
+from tests.engine import Sessions
 from tests.factories import make_member, make_user, make_workflow, make_workspace
+from tests.integration.conftest import wait_until_blocked
 
 pytestmark = pytest.mark.integration
 
@@ -140,3 +147,63 @@ async def test_invalid_names_and_viewers_are_refused(
 
     assert (await api_client.post(f"{base}/Bad Name", headers=headers)).status_code == 422
     assert (await api_client.post(f"{base}/tick", headers=viewer)).status_code == 403
+
+
+async def test_a_publish_that_loses_a_race_returns_the_winners_executions(
+    committing_sessions: Sessions, engine: AsyncEngine
+) -> None:
+    async with committing_sessions() as session, session.begin():
+        user = await make_user(session)
+        workspace = await make_workspace(session, owner=user)
+        await listener(session, workspace, "tick")
+        await listener(session, workspace, "tick")
+    access = Access(workspace=workspace, role=WorkspaceRole.OWNER, user=user)
+
+    async def publish(session: AsyncSession) -> list[tuple[uuid.UUID, bool]]:
+        started = await events.publish(
+            session, access, "tick", payload={"n": 1}, idempotency_key="t-1"
+        )
+        return [(execution.id, created) for execution, created in started]
+
+    async with committing_sessions() as winner, committing_sessions() as loser:
+        # Hold the winner just before its commit until the loser waits for its rows.
+        commit = winner.commit
+        ready, go = asyncio.Event(), asyncio.Event()
+
+        async def commit_later() -> None:
+            ready.set()
+            await go.wait()
+            await commit()
+
+        winner.commit = commit_later  # type: ignore[method-assign]
+        first = asyncio.create_task(publish(winner))
+        await asyncio.wait_for(ready.wait(), timeout=5)
+        second = asyncio.create_task(publish(loser))
+        await wait_until_blocked(engine)
+        go.set()
+        started, repeated = await asyncio.gather(first, second)
+
+    assert [created for _, created in started] == [True, True]
+    assert repeated == [(execution_id, False) for execution_id, _ in started]
+
+
+async def test_a_conflicting_key_starts_no_listener(
+    committing_sessions: Sessions,
+) -> None:
+    async with committing_sessions() as session, session.begin():
+        user = await make_user(session)
+        workspace = await make_workspace(session, owner=user)
+        await listener(session, workspace, "tick")
+    access = Access(workspace=workspace, role=WorkspaceRole.OWNER, user=user)
+    async with committing_sessions() as session:
+        await events.publish(session, access, "tick", payload={"n": 1}, idempotency_key="t-1")
+    async with committing_sessions() as session, session.begin():
+        # A new listener, recorded before the conflict of the old one is found or after.
+        await listener(session, workspace, "tick")
+
+    async with committing_sessions() as session:
+        with pytest.raises(ConflictError):
+            await events.publish(session, access, "tick", payload={"n": 2}, idempotency_key="t-1")
+
+    async with committing_sessions() as session:
+        assert len((await session.scalars(select(Execution))).all()) == 1

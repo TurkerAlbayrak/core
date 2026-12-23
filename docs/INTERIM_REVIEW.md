@@ -4,7 +4,7 @@ Faz 1–3 planı ile gerçekleşenin karşılaştırması. Plan: [ROADMAP](ROADM
 
 ## Özet
 
-- Faz 1–3'ün kodu planlanan günlerde yazıldı. **`main`'de ise yalnızca Gün 3'e kadar olan kısım var** (#1–#3); #4–#34 açık ve zincir halinde birbirine bağlı.
+- Faz 1–3'ün kodu planlanan günlerde yazıldı. **`main`'de ise yalnızca Gün 4'e kadar olan kısım var** (#1–#4); #5–#34 açık ve zincir halinde birbirine bağlı.
 - Test: 1001 geçti, 1 atlandı (yalnızca Linux'ta anlamlı). Backend coverage %97,9; hedef %80 idi, CI eşiği %95'e çıkarıldı.
 
 ## Plan ve gerçekleşen
@@ -12,7 +12,7 @@ Faz 1–3 planı ile gerçekleşenin karşılaştırması. Plan: [ROADMAP](ROADM
 | Gün | Plan | Gerçekleşen | PR |
 |---|---|---|---|
 | 1–3 | Mimari, iskelet, veri katmanı | Tamam, `main`'de | #1–#3 |
-| 4 | Auth, workspace, RBAC | Tamam | #4 |
+| 4 | Auth, workspace, RBAC | Tamam, `main`'de | #4 |
 | 5 | Workflow CRUD, node sistemi | Tamam | #5–#8 |
 | 6 | DAG, execution state | Tamam | #9–#12 |
 | 7 | Orchestrator | Tamam; `continue_on_fail` yok | #13–#16 |
@@ -33,7 +33,7 @@ Faz 1–3 planı ile gerçekleşenin karşılaştırması. Plan: [ROADMAP](ROADM
 
 ## Öğrenilenler ve riskler
 
-- **Birleştirme gecikmesi (R8) gerçekleşti.** 31 açık PR'lık zincirde alttaki her düzeltme üsttekilerin hepsini yeniden taşımayı gerektiriyor; hedefi `main` yapılan her PR da yeniden onay bekliyor. Yeni PR'lar yalnızca güncel `main`'den açılacak.
+- **Birleştirme gecikmesi (R8) gerçekleşti.** 30 açık PR'lık zincirde alttaki her düzeltme üsttekilerin hepsini yeniden taşımayı gerektiriyor; hedefi `main` yapılan her PR da yeniden onay bekliyor. Yeni PR'lar yalnızca güncel `main`'den açılacak.
 - **Sahte sunucuyla test yetmedi.** STARTTLS, SMTP node'unun varsayılanı olduğu halde hiç çalışmıyordu; ancak gerçek TLS ile test yazılınca ortaya çıktı.
 - **Sonraki risk:** Faz 4 (Gün 13) frontend'i bu API'ye dayanıyor; zincir birleşmeden frontend PR'ları `main`'den açılamaz.
 

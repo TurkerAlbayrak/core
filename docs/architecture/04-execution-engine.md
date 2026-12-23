@@ -178,8 +178,10 @@ class TaskDispatcher(Protocol):
     async def dispatch(self, task: TaskMessage) -> None: ...
 
 InProcessDispatcher   # Gün 7: asyncio.TaskGroup içinde çalıştırır, sonucu doğrudan handle()'a verir
-QueueDispatcher       # Gün 9: outbox → Redis Streams
+QueueDispatcher       # Gün 9: Redis Streams (fc:control, fc:tasks:*, fc:results)
 ```
+
+Ayrı bir outbox tablosu yoktur: orchestrator görevi kuyruğa almadan önce node run'ı `queued` olarak commit eder, mesajı ancak görevler yayımlandıktan sonra ack'ler. Commit ile yayımlama arasında süreç ölürse `queued` kalan node run'lar outbox görevi görür; kurtarma taraması (Gün 11) bunları yeniden kuyruğa alır.
 
 Engine testleri `InProcessDispatcher` ile hızlı, deterministik çalışır; aynı senaryolar integration testlerinde `QueueDispatcher` ile tekrar koşulur.
 

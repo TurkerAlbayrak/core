@@ -1,25 +1,30 @@
 """ASGI application factory."""
 
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 
 from fastapi import FastAPI
 
 from flowcore import __version__
-from flowcore.config import Settings, get_settings
+from flowcore.config import ExecutionMode, Settings, get_settings
 from flowcore.core.db import create_engine, create_sessionmaker, ping_database
 from flowcore.core.errors import ERROR_RESPONSES, register_exception_handlers
 from flowcore.core.logging import configure_logging, get_logger
 from flowcore.core.middleware import RequestIdMiddleware
+from flowcore.core.process import process_name
 from flowcore.core.redis import create_redis, ping_redis
 from flowcore.modules.auth.router import router as auth_router
 from flowcore.modules.executions.dispatcher import InProcessDispatcher
+from flowcore.modules.executions.messages import QUEUE_BLOCK_MS, Streams
 from flowcore.modules.executions.orchestrator import Orchestrator
+from flowcore.modules.executions.queue_dispatcher import QueueDispatcher
 from flowcore.modules.executions.router import router as executions_router
 from flowcore.modules.monitoring.router import router as monitoring_router
 from flowcore.modules.nodes.registry import get_registry
 from flowcore.modules.nodes.router import router as nodes_router
+from flowcore.modules.queue.redis_streams import RedisStreamsQueue
 from flowcore.modules.workflows.router import router as workflows_router
 from flowcore.modules.workspaces.router import router as workspaces_router
 
@@ -35,21 +40,50 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.engine = engine
     app.state.sessionmaker = create_sessionmaker(engine)
-    dispatcher = InProcessDispatcher(Orchestrator(app.state.sessionmaker, get_registry()))
-    app.state.dispatcher = dispatcher
     app.state.redis = redis
     app.state.readiness_checks = {
         "database": partial(ping_database, engine),
         "redis": partial(ping_redis, redis),
     }
-    logger.info("startup", version=__version__, environment=settings.environment)
-    try:
+    orchestrator = Orchestrator(app.state.sessionmaker, get_registry())
+    logger.info(
+        "startup",
+        version=__version__,
+        environment=settings.environment,
+        execution_mode=settings.execution_mode,
+    )
+    async with AsyncExitStack() as stack:
+        stack.push_async_callback(engine.dispose)
+        stack.push_async_callback(redis.aclose)
+        if settings.execution_mode is ExecutionMode.QUEUE:
+            # Its own client: blocking reads must not hold up readiness pings.
+            queue_redis = create_redis(
+                settings.redis_url,
+                timeout_seconds=timeout,
+                blocking_read_seconds=QUEUE_BLOCK_MS / 1000,
+            )
+            stack.push_async_callback(queue_redis.aclose)
+            dispatcher = QueueDispatcher(
+                orchestrator,
+                RedisStreamsQueue(queue_redis),
+                name=process_name(),
+                streams=Streams(settings.queue_prefix),
+                block_ms=QUEUE_BLOCK_MS,
+            )
+            consuming = asyncio.create_task(dispatcher.run())
+            stack.push_async_callback(_stop_consuming, dispatcher, consuming)
+            app.state.dispatcher = dispatcher
+        else:
+            in_process = InProcessDispatcher(orchestrator)
+            stack.push_async_callback(in_process.aclose)  # before the engine goes away
+            app.state.dispatcher = in_process
         yield
-    finally:
-        await dispatcher.aclose()  # before the engine goes away
-        await redis.aclose()
-        await engine.dispose()
-        logger.info("shutdown")
+    logger.info("shutdown")
+
+
+async def _stop_consuming(dispatcher: QueueDispatcher, consuming: asyncio.Task[None]) -> None:
+    await dispatcher.aclose()
+    await consuming
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

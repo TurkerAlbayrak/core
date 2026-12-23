@@ -117,6 +117,10 @@ async def get_node_runs(
 async def cancel_execution(
     execution_id: uuid.UUID, access: CanRun, session: SessionDep, dispatcher: DispatcherDep
 ) -> Envelope[ExecutionOut]:
-    """Stop an unfinished execution; nodes already running are interrupted."""
+    """Stop an unfinished execution; its waiting and queued nodes are cancelled.
+
+    Nodes already running are interrupted only by the in-process engine. In queue mode
+    a worker runs them to the end and their results are ignored.
+    """
     execution = await service.cancel_execution(session, access, execution_id, dispatcher)
     return Envelope(data=ExecutionOut.model_validate(execution))

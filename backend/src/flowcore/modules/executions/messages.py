@@ -24,6 +24,8 @@ from flowcore.modules.queue.base import Message
 WORKERS = "workers"
 ORCHESTRATORS = "orchestrators"
 EXECUTION_START = "execution.start"
+# How long a blocking read waits before a consumer checks whether it should stop.
+QUEUE_BLOCK_MS = 2000
 
 
 @dataclass(frozen=True, slots=True)

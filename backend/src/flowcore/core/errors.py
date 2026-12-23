@@ -13,6 +13,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from flowcore.core.logging import get_logger
@@ -109,6 +110,11 @@ _HTTP_ERROR_CODES = {
 }
 
 
+# PostgreSQL refuses NUL in text (22021) and \u0000 in jsonb (22P05). JSON allows both,
+# so any string field of a request body can carry one; it is the client's mistake.
+_NUL_SQLSTATES = frozenset({"22021", "22P05"})
+
+
 def _error_response(
     request: Request,
     status_code: int,
@@ -151,6 +157,13 @@ def _render(request: Request, exc: Exception) -> JSONResponse:
                 message="Request validation failed",
                 details=details,
             )
+        case DBAPIError() if getattr(exc.orig, "sqlstate", None) in _NUL_SQLSTATES:
+            return _error_response(
+                request,
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                code="request.nul_character",
+                message="Text must not contain NUL characters (\\u0000)",
+            )
         case StarletteHTTPException():
             return _error_response(
                 request,
@@ -180,7 +193,10 @@ async def _handle_exception(request: Request, exc: Exception) -> JSONResponse:
 
 
 def register_exception_handlers(app: FastAPI) -> None:
-    for exc_class in (AppError, RequestValidationError, StarletteHTTPException, Exception):
+    # A handler for Exception itself runs in Starlette's outermost middleware, which
+    # re-raises after responding; DBAPIError gets its own so NUL errors are just a 422.
+    handled = (AppError, RequestValidationError, StarletteHTTPException, DBAPIError, Exception)
+    for exc_class in handled:
         app.add_exception_handler(exc_class, _handle_exception)
 
 

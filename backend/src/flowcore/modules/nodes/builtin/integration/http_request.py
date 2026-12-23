@@ -1,7 +1,6 @@
 """HTTP Request: calls an external HTTP API and returns the response as one item.
 
-Known gap: the target address is not yet restricted, so a workflow can reach internal
-hosts (SSRF). An allow/deny list for private networks is planned for production hardening.
+Requests only reach public internet addresses; see ``egress.py`` for the SSRF guard.
 """
 
 import json
@@ -10,6 +9,7 @@ from typing import Any, Literal
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field
 
+from flowcore.config import get_settings
 from flowcore.modules.nodes.base import (
     ErrorKind,
     Item,
@@ -20,6 +20,7 @@ from flowcore.modules.nodes.base import (
     NodeResult,
     ValidationIssue,
 )
+from flowcore.modules.nodes.builtin.integration.egress import EgressPolicy, GuardedTransport
 
 Method = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]
 _NO_BODY: frozenset[str] = frozenset({"GET", "HEAD"})
@@ -120,8 +121,14 @@ class HttpRequestNode(Node[HttpRequestConfig]):
 
     async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult:
         config = self.config
+        transport = self._transport or GuardedTransport(
+            EgressPolicy(tuple(get_settings().http_node_allowed_networks))
+        )
         async with httpx2.AsyncClient(
-            transport=self._transport, timeout=config.timeout_seconds
+            transport=transport,
+            timeout=config.timeout_seconds,
+            follow_redirects=False,  # a redirect could point inside; see egress.py
+            trust_env=False,  # no proxy from the environment connects on our behalf
         ) as client:
             request = client.build_request(
                 config.method,
@@ -130,6 +137,7 @@ class HttpRequestNode(Node[HttpRequestConfig]):
                 headers=config.headers,
                 json=config.body,
             )
+            url = str(request.url)  # the guard rewrites the request to the checked address
             response = await client.send(request, stream=True)
             try:
                 content = await self._read_limited(response)
@@ -144,7 +152,7 @@ class HttpRequestNode(Node[HttpRequestConfig]):
             headers=dict(response.headers),
             body=_decode(content, response.headers.get("content-type", "")),
         )
-        return NodeResult.main([item.model_dump()], url=str(request.url))
+        return NodeResult.main([item.model_dump()], url=url)
 
     async def _read_limited(self, response: httpx2.Response) -> bytes:
         limit = self.config.max_response_bytes

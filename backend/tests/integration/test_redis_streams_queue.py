@@ -1,9 +1,14 @@
 """The Redis Streams queue against a real Redis."""
 
+import asyncio
+
 import pytest
 from redis.asyncio import Redis
 from structlog.testing import capture_logs
 
+from flowcore.modules.queue import consumer as consumer_module
+from flowcore.modules.queue.base import Delivery
+from flowcore.modules.queue.consumer import Consumer
 from flowcore.modules.queue.redis_streams import RedisStreamsQueue
 
 pytestmark = pytest.mark.integration
@@ -94,3 +99,38 @@ async def test_consume_rejects_a_non_positive_count_or_block(
 ) -> None:
     with pytest.raises(ValueError, match="positive"):
         await queue.consume(f"{key_prefix}:t", "g", "c", count=count, block_ms=block_ms)
+
+
+@pytest.mark.parametrize("lost", ["group", "stream"])
+async def test_a_consumer_recovers_when_redis_loses_its_group(
+    queue: RedisStreamsQueue,
+    redis: Redis,
+    key_prefix: str,
+    monkeypatch: pytest.MonkeyPatch,
+    lost: str,
+) -> None:
+    monkeypatch.setattr(consumer_module, "RETRY_DELAY_SECONDS", 0.01)
+    stream = f"{key_prefix}:tasks"
+    handled: asyncio.Queue[str] = asyncio.Queue()
+
+    async def handler(delivery: Delivery) -> None:
+        handled.put_nowait(delivery.message["n"])
+
+    consumer = Consumer(queue, handler, stream=stream, group="workers", name="w1", block_ms=20)
+    running = asyncio.create_task(consumer.run())
+    try:
+        await queue.publish(stream, {"n": "before"})
+        assert await asyncio.wait_for(handled.get(), timeout=2) == "before"
+
+        if lost == "group":
+            await redis.xgroup_destroy(stream, "workers")
+            await redis.xtrim(stream, maxlen=0)
+        else:
+            await redis.delete(stream)
+        await queue.publish(stream, {"n": "after"})
+
+        assert await asyncio.wait_for(handled.get(), timeout=2) == "after"
+    finally:
+        consumer.stop()
+        await running
+        await consumer.drain()

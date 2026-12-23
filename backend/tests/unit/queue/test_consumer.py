@@ -146,8 +146,43 @@ async def test_keeps_trying_to_create_the_group(monkeypatch: pytest.MonkeyPatch)
 
     await run_until(make(queue, handler), done)
 
-    assert queue.groups == [("s", "g")]  # created once, then only read
+    assert queue.groups == [("s", "g")]
     assert queue.acked == ["0"]
+
+
+async def test_a_message_that_arrives_after_stop_is_not_handled() -> None:
+    handled: list[str] = []
+
+    class SlowQueue(MemoryQueue):
+        reading = asyncio.Event()
+        published = asyncio.Event()
+
+        async def consume(
+            self, stream: str, group: str, consumer: str, *, count: int, block_ms: int
+        ) -> list[Delivery]:
+            self.reading.set()
+            await self.published.wait()
+            return await super().consume(stream, group, consumer, count=count, block_ms=block_ms)
+
+    queue = SlowQueue()
+
+    async def handler(delivery: Delivery) -> None:
+        handled.append(delivery.id)
+
+    consumer = make(queue, handler)
+    loop = asyncio.create_task(consumer.run())
+    await asyncio.wait_for(queue.reading.wait(), timeout=2)
+    consumer.stop()
+    await consumer.drain()  # nothing runs: the caller now closes Redis and the database
+
+    await queue.publish("s", {"n": "1"})
+    queue.published.set()
+    await asyncio.wait_for(loop, timeout=1)
+    await consumer.drain()
+
+    assert queue.reads == [10]  # the read did return the message
+    assert handled == []
+    assert queue.acked == []  # pending, for recovery to deliver again
 
 
 async def test_stop_interrupts_the_wait_after_a_failed_read() -> None:

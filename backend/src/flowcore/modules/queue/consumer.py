@@ -50,7 +50,11 @@ class Consumer:
         return len(self._running)
 
     def stop(self) -> None:
-        """Read no more messages; :meth:`run` returns within ``block_ms``."""
+        """Handle no more messages; :meth:`run` returns within ``block_ms``.
+
+        A read already waiting in the queue may still return messages. They are not
+        handled and stay pending, so :meth:`drain` need not wait for :meth:`run`.
+        """
         self._stopping.set()
 
     async def run(self) -> None:
@@ -72,17 +76,21 @@ class Consumer:
                     )
                 except Exception:
                     # E.g. Redis is down, also at startup: keep trying until stopped.
+                    # It may have come back without its data, so check the group again.
+                    has_group = False
                     logger.exception("queue_read_failed", stream=self.stream, consumer=self.name)
                     with contextlib.suppress(TimeoutError):
                         await asyncio.wait_for(asyncio.shield(stopped), RETRY_DELAY_SECONDS)
                     continue
+                if self._stopping.is_set():
+                    break
                 for delivery in deliveries:
                     self._spawn(delivery)
         finally:
             stopped.cancel()
 
     async def drain(self) -> None:
-        """Wait until every message read so far has been handled."""
+        """Wait until every message being handled is done; none starts after :meth:`stop`."""
         while self._running:
             await asyncio.gather(*self._running, return_exceptions=True)
 

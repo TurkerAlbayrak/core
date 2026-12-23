@@ -16,6 +16,7 @@ from flowcore.modules.nodes.base import (
     NodeContext,
     NodeResult,
 )
+from flowcore.modules.nodes.registry import NodeRegistry
 
 EXECUTION = uuid.uuid4()
 TASK = Task(EXECUTION, "node", 1)
@@ -33,6 +34,8 @@ class WaitingNode(Node[EmptyConfig]):
 
 class FakeOrchestrator:
     """Each call stands for one transaction; it records whether it ran to the end."""
+
+    registry = NodeRegistry()
 
     def __init__(self) -> None:
         self.finished: list[str] = []
@@ -72,7 +75,7 @@ def make() -> tuple[InProcessDispatcher, FakeOrchestrator]:
 
 async def test_closing_lets_a_transaction_finish_and_starts_nothing_new() -> None:
     dispatcher, fake = make()
-    dispatcher.submit(EXECUTION)
+    await dispatcher.submit(EXECUTION)
     await fake.inside.wait()  # inside start()
 
     await dispatcher.aclose()
@@ -82,7 +85,7 @@ async def test_closing_lets_a_transaction_finish_and_starts_nothing_new() -> Non
 
 async def test_cancel_stops_the_node_but_not_the_transactions() -> None:
     dispatcher, fake = make()
-    dispatcher.submit(EXECUTION)
+    await dispatcher.submit(EXECUTION)
     await fake.begun.wait()
     await asyncio.sleep(0)  # the node is now waiting
 

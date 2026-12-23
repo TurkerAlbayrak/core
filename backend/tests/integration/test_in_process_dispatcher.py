@@ -115,7 +115,7 @@ async def test_independent_nodes_run_in_parallel(
         ],
     }
     execution_id = await create_execution(committing_sessions, definition)
-    dispatcher.submit(execution_id)
+    await dispatcher.submit(execution_id)
     await asyncio.wait_for(dispatcher.drain(), timeout=5)
 
     execution, runs = await load(committing_sessions, execution_id)
@@ -137,7 +137,7 @@ async def test_max_concurrency_caps_runs_of_a_node_type(
         "edges": [edge("start", b) for b in branches],
     }
     execution_id = await create_execution(committing_sessions, definition)
-    dispatcher.submit(execution_id)
+    await dispatcher.submit(execution_id)
     await asyncio.wait_for(dispatcher.drain(), timeout=5)
 
     execution, runs = await load(committing_sessions, execution_id)
@@ -174,7 +174,7 @@ async def test_switch_routes_and_merge_joins_by_input_port(
     }
     payload = {"total": 250, "customer": "Ada"}
     execution_id = await create_execution(committing_sessions, definition, payload)
-    dispatcher.submit(execution_id)
+    await dispatcher.submit(execution_id)
     await asyncio.wait_for(dispatcher.drain(), timeout=5)
 
     execution, runs = await load(committing_sessions, execution_id)
@@ -198,7 +198,7 @@ async def test_cancel_stops_running_nodes_and_ignores_their_results(
         "edges": [edge("start", "wait")],
     }
     execution_id = await create_execution(committing_sessions, definition)
-    dispatcher.submit(execution_id)
+    await dispatcher.submit(execution_id)
     await asyncio.wait_for(BlockingNode.started.wait(), timeout=5)
 
     assert await dispatcher.cancel(execution_id) is True
@@ -215,7 +215,7 @@ async def test_cancel_stops_running_nodes_and_ignores_their_results(
 
 
 async def run_to_end(dispatcher: InProcessDispatcher, execution_id: uuid.UUID) -> None:
-    dispatcher.submit(execution_id)
+    await dispatcher.submit(execution_id)
     await asyncio.wait_for(dispatcher.drain(), timeout=5)
 
 

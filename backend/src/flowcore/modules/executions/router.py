@@ -61,7 +61,7 @@ async def execute_workflow(
         idempotency_key=idempotency_key,
     )
     if created:
-        dispatcher.submit(execution.id)
+        await dispatcher.submit(execution.id)
     else:
         response.status_code = status.HTTP_200_OK
     return Envelope(data=ExecutionOut.model_validate(execution))

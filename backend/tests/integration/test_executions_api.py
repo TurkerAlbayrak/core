@@ -1,5 +1,6 @@
 """Execution endpoints, end to end: requests commit and the engine runs in the test loop."""
 
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -230,7 +231,10 @@ async def test_cancel_a_pending_execution_then_a_finished_one(
     workflow_id: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(dispatcher, "submit", lambda execution_id: None)  # hold it pending
+    async def hold_pending(execution_id: uuid.UUID) -> None:
+        pass
+
+    monkeypatch.setattr(dispatcher, "submit", hold_pending)
     execution_id = (await execute(client, base, workflow_id, owner)).json()["data"]["id"]
 
     url = f"{base}/executions/{execution_id}/cancel"

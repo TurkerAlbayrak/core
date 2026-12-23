@@ -47,3 +47,22 @@ class TaskQueue(Protocol):
     async def ack(self, stream: str, group: str, delivery_id: str) -> None:
         """Mark a message as handled so it is never delivered again."""
         ...
+
+    async def schedule(
+        self, delayed: str, stream: str, message: Message, *, delay_seconds: float
+    ) -> None:
+        """Keep ``message`` in the delayed set ``delayed`` until it is due for ``stream``.
+
+        The message is not published by itself: :meth:`publish_due` moves it once
+        ``delay_seconds`` have passed. Scheduling the same message to the same stream
+        again only moves its due time.
+        """
+        ...
+
+    async def publish_due(self, delayed: str, *, limit: int) -> int:
+        """Publish up to ``limit`` due messages of ``delayed``; returns how many.
+
+        Each message is removed and published in one step, so processes that call
+        this at the same time never publish a message twice.
+        """
+        ...

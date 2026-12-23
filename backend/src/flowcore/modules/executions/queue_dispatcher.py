@@ -9,12 +9,16 @@ execution row lock keeps one writer per execution (ADR-0006).
 
 A message is acked only after its transaction committed and the tasks it produced
 were published. If the process stops between the two, the node runs stay ``queued``
-in the database; re-queuing those is part of crash recovery (day 11). Retry delays
-are still timers in this process and are lost the same way until the delayed queue
-of day 10 replaces them.
+in the database; re-queuing those is part of crash recovery (day 11).
+
+A retry waits for its backoff in the ``delayed`` sorted set, not in this process, so it
+survives a restart. Every dispatcher moves due messages to their stream; the move is
+atomic, so several API processes doing it at once publish each message once. The
+scheduler service takes this job over on day 11.
 """
 
 import asyncio
+import contextlib
 import uuid
 from collections.abc import Sequence
 
@@ -29,6 +33,8 @@ from flowcore.modules.queue.consumer import Consumer
 
 logger = get_logger(__name__)
 
+_DUE_BATCH = 100
+
 
 class QueueDispatcher:
     def __init__(
@@ -40,6 +46,7 @@ class QueueDispatcher:
         streams: Streams | None = None,
         concurrency: int = 10,
         block_ms: int = 2000,
+        delayed_poll_seconds: float = 0.5,
     ) -> None:
         self.orchestrator = orchestrator
         self.queue = queue
@@ -59,7 +66,8 @@ class QueueDispatcher:
                 (self.streams.results, self._on_result),
             )
         ]
-        self._delayed: set[asyncio.Task[None]] = set()
+        self._delayed_poll_seconds = delayed_poll_seconds
+        self._stopping = asyncio.Event()
 
     async def submit(self, execution_id: uuid.UUID) -> None:
         """Queue a committed, pending execution; any orchestrator may start it."""
@@ -67,38 +75,48 @@ class QueueDispatcher:
 
     async def dispatch(self, tasks: Sequence[Task]) -> None:
         for task in tasks:
+            message = messages.task_message(task)
             if task.delay_seconds > 0:
-                delayed = asyncio.create_task(self._publish_later(task))
-                self._delayed.add(delayed)
-                delayed.add_done_callback(self._delayed.discard)
+                await self.queue.schedule(
+                    self.streams.delayed,
+                    self.streams.tasks,
+                    message,
+                    delay_seconds=task.delay_seconds,
+                )
             else:
-                await self.queue.publish(self.streams.tasks, messages.task_message(task))
+                await self.queue.publish(self.streams.tasks, message)
 
     async def cancel(self, execution_id: uuid.UUID) -> bool:
         """Cancel in the database; a worker's late result is then ignored."""
         return await self.orchestrator.cancel(execution_id)
 
     async def run(self) -> None:
-        """Read control messages and results until :meth:`aclose`."""
-        await asyncio.gather(*(consumer.run() for consumer in self._consumers))
+        """Read control messages and results and publish due retries until :meth:`aclose`."""
+        await asyncio.gather(
+            *(consumer.run() for consumer in self._consumers), self._publish_due_tasks()
+        )
 
     async def aclose(self) -> None:
         """Stop reading and let the messages being handled finish their transactions."""
+        self._stopping.set()
         for consumer in self._consumers:
             consumer.stop()
-        for delayed in list(self._delayed):
-            delayed.cancel()
         for consumer in self._consumers:
             await consumer.drain()
 
-    async def _publish_later(self, task: Task) -> None:
-        await asyncio.sleep(task.delay_seconds)
-        try:
-            await self.queue.publish(self.streams.tasks, messages.task_message(task))
-        except Exception:
-            logger.exception(
-                "task_publish_failed", execution_id=str(task.execution_id), node_id=task.node_id
-            )
+    async def _publish_due_tasks(self) -> None:
+        while not self._stopping.is_set():
+            try:
+                while (
+                    await self.queue.publish_due(self.streams.delayed, limit=_DUE_BATCH)
+                    == _DUE_BATCH
+                ):
+                    pass  # a full batch: more may be due
+            except Exception:
+                # Redis is unreachable: the messages wait in the set until it is back.
+                logger.exception("delayed_publish_failed")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._stopping.wait(), self._delayed_poll_seconds)
 
     async def _on_control(self, delivery: Delivery) -> None:
         try:

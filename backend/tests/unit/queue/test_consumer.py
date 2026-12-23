@@ -34,6 +34,14 @@ class MemoryQueue:
         self.waiting.append(delivery)
         return delivery.id
 
+    async def schedule(
+        self, delayed: str, stream: str, message: Message, *, delay_seconds: float
+    ) -> None:
+        raise NotImplementedError
+
+    async def publish_due(self, delayed: str, *, limit: int) -> int:
+        raise NotImplementedError
+
     async def consume(
         self, stream: str, group: str, consumer: str, *, count: int, block_ms: int
     ) -> list[Delivery]:

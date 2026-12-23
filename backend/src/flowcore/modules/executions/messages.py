@@ -46,6 +46,11 @@ class Streams:
     def results(self) -> str:
         return f"{self.prefix}:results"
 
+    @property
+    def delayed(self) -> str:
+        """Sorted set of messages waiting for their time, e.g. a retry after its backoff."""
+        return f"{self.prefix}:delayed"
+
 
 class MessageError(ValueError):
     """A message that cannot be read; it is dropped instead of crashing the reader."""

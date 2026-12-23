@@ -83,7 +83,7 @@ class TestAccessTokens:
         now = datetime.now(UTC)
         token = jwt.encode(
             claims | {"typ": "access", "iat": now, "exp": now + timedelta(minutes=5)},
-            key=None,
+            key="",
             algorithm="none",
         )
 

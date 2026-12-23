@@ -1,14 +1,17 @@
 """PostgreSQL, Redis and SMTP nodes against real servers on this machine."""
 
 import asyncio
+import base64
 import contextlib
 import ipaddress
+import smtplib
 import ssl
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
+import trustme
 from sqlalchemy import make_url
 
 from flowcore.config import Environment, Settings
@@ -204,9 +207,11 @@ async def test_redis_wrong_type_is_permanent(redis_server: dict[str, Any]) -> No
 
 
 class FakeSmtpServer:
-    """Just enough SMTP to accept a message: no TLS, no AUTH."""
+    """Just enough SMTP to accept a message; STARTTLS if it is given a ``tls`` context."""
 
-    def __init__(self) -> None:
+    def __init__(self, tls: ssl.SSLContext | None = None) -> None:
+        self.tls = tls
+        self.logins: list[tuple[str, bool]] = []  # (credentials, encrypted)
         self.envelopes: list[tuple[str, list[str], bytes]] = []
         self.sessions = 0
         self.command_delay = 0.0  # before the reply to every command
@@ -228,7 +233,18 @@ class FakeSmtpServer:
             command = line.decode().strip()
             verb = command.upper()
             if verb.startswith(("EHLO", "HELO")):
-                writer.write(b"250-fake\r\n250 8BITMIME\r\n")
+                writer.write(b"250-fake\r\n250-AUTH PLAIN\r\n")
+                writer.write(b"250 STARTTLS\r\n" if self.tls else b"250 8BITMIME\r\n")
+            elif verb == "STARTTLS" and self.tls:
+                writer.write(b"220 go ahead\r\n")
+                await writer.drain()
+                await writer.start_tls(self.tls)
+                continue
+            elif verb.startswith("AUTH PLAIN "):
+                credentials = base64.b64decode(command[11:]).decode().strip("\0")
+                self.logins.append((credentials, writer.get_extra_info("ssl_object") is not None))
+                accepted = credentials.endswith("right")
+                writer.write(b"235 welcome\r\n" if accepted else b"535 bad credentials\r\n")
             elif verb.startswith("MAIL FROM:"):
                 sender = command[10:].strip("<> ").split(">")[0]
                 writer.write(b"250 OK\r\n")
@@ -382,3 +398,82 @@ async def test_smtp_starttls_checks_the_certificate_for_the_host() -> None:
         with pytest.raises(ssl.SSLError, match="stop here"):
             await SmtpEmailNode(config, policy=LOCAL, tls_context=context).run(CTX, [{}])
     assert names == ["127.0.0.1"]
+
+
+@pytest.fixture(scope="module")
+def authority() -> trustme.CA:
+    return trustme.CA()
+
+
+@contextlib.asynccontextmanager
+async def tls_server(
+    authority: trustme.CA, security: str, name: str = "127.0.0.1"
+) -> AsyncIterator[tuple[FakeSmtpServer, int]]:
+    context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    authority.issue_cert(name).configure_cert(context)
+    fake = FakeSmtpServer(context if security == "starttls" else None)
+    server = await asyncio.start_server(
+        fake.handle, "127.0.0.1", 0, ssl=context if security == "tls" else None
+    )
+    async with server:
+        yield fake, server.sockets[0].getsockname()[1]
+
+
+def tls_node(authority: trustme.CA, port: int, security: str, **config: Any) -> SmtpEmailNode:
+    trusting = ssl.create_default_context()
+    authority.configure_trust(trusting)
+    node = smtp_node(port, security=security, username="ada", **config)
+    return SmtpEmailNode(node.config, policy=LOCAL, tls_context=trusting)
+
+
+@pytest.mark.parametrize("security", ["starttls", "tls"])
+async def test_smtp_logs_in_and_sends_over_tls(authority: trustme.CA, security: str) -> None:
+    async with tls_server(authority, security) as (fake, port):
+        node = tls_node(
+            authority, port, security, password="right", cc=["b@example.com"], reply_to="c@d.com"
+        )
+        await node.run(CTX, [{}])
+
+    assert fake.logins == [("ada\0right", True)]
+    ((_, recipients, data),) = fake.envelopes
+    assert recipients == ["ada@example.com", "b@example.com"]
+    assert b"Reply-To: c@d.com" in data
+
+
+@pytest.mark.parametrize("security", ["starttls", "tls"])
+async def test_smtp_timeout_ends_an_encrypted_session(authority: trustme.CA, security: str) -> None:
+    async with tls_server(authority, security) as (fake, port):
+        fake.command_delay = 0.15
+        node = tls_node(authority, port, security, password="right")
+        with pytest.raises(NodeTimeoutError):
+            await node.run(CTX, [{}], timeout_seconds=0.4)
+        await asyncio.sleep(1)
+        assert fake.envelopes == []
+
+
+async def test_smtp_refuses_a_certificate_for_another_name(authority: trustme.CA) -> None:
+    async with tls_server(authority, "tls", name="mail.example.com") as (fake, port):
+        with pytest.raises(ssl.SSLCertVerificationError):
+            await tls_node(authority, port, "tls", password="right").run(CTX, [{}])
+    assert fake.logins == []
+
+
+async def test_smtp_bad_credentials_are_permanent(authority: trustme.CA) -> None:
+    async with tls_server(authority, "tls") as (_, port):
+        node = tls_node(authority, port, "tls", password="wrong")
+        with pytest.raises(smtplib.SMTPAuthenticationError) as caught:
+            await node.run(CTX, [{}])
+    assert node.classify_error(caught.value) is ErrorKind.PERMANENT
+
+
+async def test_smtp_unreachable_server_is_transient(unused_tcp_port: int) -> None:
+    node = smtp_node(unused_tcp_port, timeout_seconds=5)
+    with pytest.raises(Exception, match=r".") as caught:
+        await node.run(CTX, [{}])
+    assert node.classify_error(caught.value) is ErrorKind.TRANSIENT
+
+
+async def test_smtp_header_values_cannot_add_headers() -> None:
+    with pytest.raises(NodeError, match="Invalid email header") as caught:
+        await smtp_node(1, subject="Hi\r\nBcc: x@example.com").run(CTX, [{}])
+    assert caught.value.kind is ErrorKind.USER

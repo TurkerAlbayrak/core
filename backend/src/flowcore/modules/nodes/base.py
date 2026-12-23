@@ -77,6 +77,15 @@ class NodeContext:
     inputs: Mapping[str, list[Item]] = field(default_factory=dict)
     logger: Any = field(default_factory=lambda: structlog.get_logger("flowcore.nodes"))
 
+    @property
+    def idempotency_key(self) -> str:
+        """The same for every delivery of this attempt and different for every attempt.
+
+        A task may run twice (ADR-0003); a node with side effects passes this key to
+        services that deduplicate requests, so the second run has no effect there.
+        """
+        return f"{self.execution_id}:{self.node_id}:{self.attempt}"
+
 
 @dataclass(slots=True)
 class NodeResult:

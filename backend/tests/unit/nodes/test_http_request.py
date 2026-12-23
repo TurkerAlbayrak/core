@@ -1,5 +1,6 @@
 import asyncio
 import json
+import uuid
 from collections.abc import Callable, Coroutine
 from typing import Any
 
@@ -47,6 +48,28 @@ async def test_get_returns_status_headers_and_json_body() -> None:
     assert seen[0].headers["X-Trace"] == "abc"
     assert seen[0].url.params["page"] == "2"
     assert result.metadata["url"].startswith("https://api.example.com/orders?")
+
+
+async def test_the_idempotency_key_is_sent_only_when_asked_for() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200)
+
+    ctx = NodeContext(node_id="charge", execution_id=uuid.UUID(int=7), attempt=2)
+    await node(handler, method="POST").execute(ctx, [])
+    await node(handler, method="POST", idempotency_header="Idempotency-Key").execute(ctx, [])
+    await node(
+        handler,
+        method="POST",
+        idempotency_header="Idempotency-Key",
+        headers={"idempotency-key": "order-1042"},
+    ).execute(ctx, [])
+
+    assert "Idempotency-Key" not in seen[0].headers
+    assert seen[1].headers["Idempotency-Key"] == f"{uuid.UUID(int=7)}:charge:2"
+    assert seen[2].headers["Idempotency-Key"] == "order-1042"  # the user's own key wins
 
 
 @pytest.mark.parametrize(

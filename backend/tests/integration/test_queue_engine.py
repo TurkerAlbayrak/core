@@ -13,9 +13,11 @@ import pytest
 from redis.asyncio import Redis
 
 from flowcore.models import Execution
+from flowcore.modules.executions import messages
 from flowcore.modules.executions.messages import ORCHESTRATORS, WORKERS, Streams
 from flowcore.modules.executions.orchestrator import Orchestrator
 from flowcore.modules.executions.queue_dispatcher import QueueDispatcher
+from flowcore.modules.executions.runner import execute_node
 from flowcore.modules.executions.state import EXECUTION_TERMINAL, ExecutionStatus, NodeRunStatus
 from flowcore.modules.executions.worker import Worker
 from flowcore.modules.nodes.base import (
@@ -65,6 +67,18 @@ class FlakyNode(_TestNode):
         return NodeResult.main([{"attempt": ctx.attempt}])
 
 
+class CountingNode(_TestNode):
+    """Records the idempotency key of every run."""
+
+    type = "data.test_counting"
+    keys: ClassVar[list[str]]
+
+    async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult:
+        self.keys.append(ctx.idempotency_key)
+        await asyncio.sleep(0.05)  # long enough for a second delivery to arrive meanwhile
+        return NodeResult.main(items)
+
+
 class BlockingNode(_TestNode):
     type = "data.test_blocking"
     started: ClassVar[asyncio.Event]
@@ -86,7 +100,7 @@ def streams(key_prefix: str) -> Streams:
 @pytest.fixture
 def orchestrator(committing_sessions: Sessions) -> Orchestrator:
     registry = NodeRegistry()
-    registry.register_all([*BUILTIN_NODES, BarrierNode, FlakyNode, BlockingNode])
+    registry.register_all([*BUILTIN_NODES, BarrierNode, FlakyNode, BlockingNode, CountingNode])
     return Orchestrator(committing_sessions, registry)
 
 
@@ -243,6 +257,39 @@ async def test_a_retry_waiting_for_its_backoff_survives_a_restart(
         (1, NodeRunStatus.FAILED),
         (2, NodeRunStatus.SUCCEEDED),
     ]
+
+
+async def test_a_task_delivered_twice_runs_once(
+    committing_sessions: Sessions,
+    orchestrator: Orchestrator,
+    dispatcher: QueueDispatcher,
+    start_worker: StartWorker,
+    redis: Redis,
+    streams: Streams,
+) -> None:
+    CountingNode.keys = []
+    definition = {
+        "nodes": [node("start", "trigger.manual"), node("count", "data.test_counting")],
+        "edges": [edge("start", "count")],
+    }
+    execution_id = await create_execution(committing_sessions, definition)
+    # Run the trigger by hand so the next task can be published twice.
+    [trigger] = await orchestrator.start(execution_id)
+    started = await orchestrator.begin(trigger, worker_id="test")
+    assert started is not None
+    [count] = await orchestrator.complete(trigger, await execute_node(started, trigger))
+    queue = RedisStreamsQueue(redis)
+    for _ in range(2):
+        await queue.publish(streams.tasks, messages.task_message(count))
+
+    await start_worker("worker-a", concurrency=1)
+    await start_worker("worker-b", concurrency=1)
+    execution = await wait_until_finished(committing_sessions, execution_id)
+
+    assert execution.status is ExecutionStatus.SUCCEEDED, execution.error
+    assert CountingNode.keys == [f"{execution_id}:count:1"]
+    _, runs = await load(committing_sessions, execution_id)
+    assert [(run.node_id, run.attempt) for run in runs] == [("start", 1), ("count", 1)]
 
 
 async def test_cancel_ignores_the_result_of_a_node_still_running(

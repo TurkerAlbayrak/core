@@ -53,6 +53,15 @@ class HttpRequestConfig(BaseModel):
         default=True, description="Fail the node on 4xx/5xx instead of returning the response"
     )
     max_response_bytes: int = Field(default=1_000_000, ge=1, le=10_000_000)
+    idempotency_header: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9-]+$",
+        max_length=64,
+        description=(
+            "Header that carries the attempt's idempotency key (e.g. Idempotency-Key), so an "
+            "API that deduplicates requests ignores a repeated delivery; not sent if unset"
+        ),
+    )
 
 
 class HttpResponseItem(BaseModel):
@@ -79,6 +88,15 @@ def _decode(content: bytes, content_type: str) -> Any:
         except ValueError:
             return text
     return text
+
+
+def _headers(config: HttpRequestConfig, ctx: NodeContext) -> dict[str, str]:
+    """The configured headers, plus the idempotency key unless they already set it."""
+    headers = dict(config.headers)
+    name = config.idempotency_header
+    if name is not None and name.lower() not in {key.lower() for key in headers}:
+        headers[name] = ctx.idempotency_key
+    return headers
 
 
 class HttpRequestNode(Node[HttpRequestConfig]):
@@ -131,7 +149,7 @@ class HttpRequestNode(Node[HttpRequestConfig]):
                 config.method,
                 # params= would replace a query string already in the URL; merge instead.
                 httpx2.URL(config.url).copy_merge_params(config.query),
-                headers=config.headers,
+                headers=_headers(config, ctx),
                 json=config.body,
             )
             url = str(request.url)  # the guard rewrites the request to the checked address

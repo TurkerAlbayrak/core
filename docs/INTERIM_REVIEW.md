@@ -33,7 +33,7 @@ Faz 1–3 planı ile gerçekleşenin karşılaştırması. Plan: [ROADMAP](ROADM
 
 ## Öğrenilenler ve riskler
 
-- **Birleştirme gecikmesi (R8) gerçekleşti.** 31 açık PR'lık zincirde alttaki her düzeltme üsttekilerin hepsini yeniden taşımayı gerektiriyor ve push edilen branch'lerin onayı düşüyor. Yeni PR'lar yalnızca güncel `main`'den açılacak.
+- **Birleştirme gecikmesi (R8) gerçekleşti.** 31 açık PR'lık zincirde alttaki her düzeltme üsttekilerin hepsini yeniden taşımayı gerektiriyor; hedefi `main` yapılan her PR da yeniden onay bekliyor. Yeni PR'lar yalnızca güncel `main`'den açılacak.
 - **Sahte sunucuyla test yetmedi.** STARTTLS, SMTP node'unun varsayılanı olduğu halde hiç çalışmıyordu; ancak gerçek TLS ile test yazılınca ortaya çıktı.
 - **Sonraki risk:** Faz 4 (Gün 13) frontend'i bu API'ye dayanıyor; zincir birleşmeden frontend PR'ları `main`'den açılamaz.
 

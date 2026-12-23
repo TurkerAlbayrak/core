@@ -3,8 +3,12 @@
 ``rows`` mode outputs every result row as an item; ``execute`` mode outputs one item with
 the command status (``INSERT 0 3``). Values go in ``params`` and are sent separately from
 the SQL (``$1``, ``$2``…), never spliced into it. ``read_only`` runs the statement in a
-read-only transaction. Rows are read whole and then checked against ``max_rows``, so
-the statement itself should limit what it returns.
+read-only transaction.
+
+Rows are read through a cursor, a few at a time, and reading stops as soon as they exceed
+``max_rows`` or ``max_result_bytes``: the server is chosen by the workflow's author, so
+the worker must not buffer whatever it sends. The node then fails and the transaction is
+rolled back. One single row is always read whole.
 
 The host goes through the SSRF guard (egress.py) and the connection goes to the checked
 address. TLS therefore cannot verify the server name: ``require`` encrypts without
@@ -17,6 +21,7 @@ node run. Encrypted credentials replace it on Day 21 (docs/ROADMAP.md).
 import base64
 import datetime as dt
 import decimal
+import json
 import uuid
 from typing import Any, Literal
 
@@ -42,6 +47,7 @@ _TIMEOUT_MARGIN_SECONDS = 5
 # SQLSTATE classes worth a retry: connection exception, transaction rollback
 # (serialization failure, deadlock), insufficient resources, operator intervention.
 _TRANSIENT_STATES = ("08", "40", "53", "57")
+_MAX_BATCH_ROWS = 500
 
 
 class PostgresConfig(BaseModel):
@@ -58,6 +64,9 @@ class PostgresConfig(BaseModel):
     mode: Literal["rows", "execute"] = "rows"
     read_only: bool = False
     max_rows: int = Field(default=1000, ge=1, le=100_000, description="Fail beyond this")
+    max_result_bytes: int = Field(
+        default=1_000_000, ge=1, le=10_000_000, description="Fail beyond this, as JSON"
+    )
     timeout_seconds: float = Field(default=30, gt=0, le=300)
 
 
@@ -129,13 +138,37 @@ class PostgresNode(Node[PostgresConfig]):
                 if config.mode == "execute":
                     status = await connection.execute(config.query, *config.params)
                     return NodeResult.main([{"status": status}])
-                records = await connection.fetch(config.query, *config.params)
+                rows = await self._read_limited(connection)
         finally:
             await connection.close()
-        if len(records) > config.max_rows:
-            raise NodeError(
-                f"Query returned {len(records)} rows, more than max_rows ({config.max_rows})",
-                kind=ErrorKind.USER,
-            )
-        rows = [{key: to_json(value) for key, value in record.items()} for record in records]
         return NodeResult.main(rows, rows=len(rows))
+
+    async def _read_limited(self, connection: Any) -> list[Item]:
+        config = self.config
+        cursor = await connection.cursor(config.query, *config.params)
+        rows: list[Item] = []
+        size = largest = 0
+        batch = 1
+        # One row beyond max_rows is enough to know there are too many.
+        while records := await cursor.fetch(min(batch, config.max_rows + 1 - len(rows))):
+            for record in records:
+                row = {key: to_json(value) for key, value in record.items()}
+                row_size = len(json.dumps(row))
+                size += row_size
+                largest = max(largest, row_size)
+                rows.append(row)
+            if len(rows) > config.max_rows:
+                raise NodeError(
+                    f"Query returned more than max_rows ({config.max_rows}) rows",
+                    kind=ErrorKind.USER,
+                )
+            if size > config.max_result_bytes:
+                raise NodeError(
+                    f"Query returned more than max_result_bytes ({config.max_result_bytes})",
+                    kind=ErrorKind.USER,
+                )
+            # Grow slowly, and never ask for more rows of the largest size seen so far
+            # than the remaining bytes allow.
+            fitting = (config.max_result_bytes - size) // largest + 1
+            batch = min(batch * 2, fitting, _MAX_BATCH_ROWS)
+        return rows

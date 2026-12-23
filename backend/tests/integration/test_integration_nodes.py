@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import make_url
 
 from flowcore.config import Environment, Settings
-from flowcore.modules.nodes.base import ErrorKind, Item, NodeContext
+from flowcore.modules.nodes.base import ErrorKind, Item, NodeContext, NodeError
 from flowcore.modules.nodes.builtin.integration.egress import EgressPolicy
 from flowcore.modules.nodes.builtin.integration.postgres import PostgresConfig, PostgresNode
 from flowcore.modules.nodes.builtin.integration.redis_node import RedisConfig, RedisNode
@@ -88,6 +88,12 @@ async def test_postgres_execute_mode_returns_the_status(pg: dict[str, Any]) -> N
             "read-only",
         ),
         ("select * from generate_series(1, 3)", {"max_rows": 2}, ErrorKind.USER, "max_rows"),
+        (
+            "select repeat('x', 600) from generate_series(1, 2)",
+            {"max_result_bytes": 1000},
+            ErrorKind.USER,
+            "max_result_bytes",
+        ),
     ],
 )
 async def test_postgres_errors_are_classified(
@@ -99,6 +105,44 @@ async def test_postgres_errors_are_classified(
     with pytest.raises(Exception, match=message) as caught:
         await node.run(CTX, [{}])
     assert node.classify_error(caught.value) is kind
+
+
+async def test_postgres_reads_every_row_up_to_the_limit(pg: dict[str, Any]) -> None:
+    query = "select n from generate_series(1, 1000) as n"
+    rows = await run_sql(pg, query, max_rows=1000)
+    assert [row["n"] for row in rows] == list(range(1, 1001))
+    assert await run_sql(pg, "select 1 where false") == []
+
+
+async def test_postgres_stops_reading_a_huge_result_early(pg: dict[str, Any]) -> None:
+    # ~100 GB if it were read whole. The sequence shows how far the server got: its
+    # changes are not undone by the rollback.
+    await run_sql(pg, "create sequence node_test_rows", mode="execute")
+    try:
+        with pytest.raises(NodeError, match="max_result_bytes"):
+            await run_sql(
+                pg,
+                "select nextval('node_test_rows'), repeat('x', 1000000)"
+                " from generate_series(1, 100000)",
+            )
+        (row,) = await run_sql(pg, "select last_value from node_test_rows")
+        assert row["last_value"] <= 3
+    finally:
+        await run_sql(pg, "drop sequence node_test_rows", mode="execute")
+
+
+async def test_postgres_undoes_a_statement_whose_rows_exceed_the_limit(
+    pg: dict[str, Any],
+) -> None:
+    await run_sql(pg, "create table node_test_undo (id int)", mode="execute")
+    try:
+        insert = "insert into node_test_undo select generate_series(1, 3) returning id"
+        with pytest.raises(NodeError, match="max_rows"):
+            await run_sql(pg, insert, max_rows=2)
+        assert await run_sql(pg, "select id from node_test_undo") == []
+        assert await run_sql(pg, insert) == [{"id": 1}, {"id": 2}, {"id": 3}]
+    finally:
+        await run_sql(pg, "drop table node_test_undo", mode="execute")
 
 
 # --- Redis ----------------------------------------------------------------------------

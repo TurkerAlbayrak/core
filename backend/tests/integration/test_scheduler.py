@@ -80,6 +80,36 @@ async def test_only_the_leader_runs_jobs_and_a_standby_takes_over(
     await running_standby
 
 
+async def test_a_job_longer_than_the_lease_does_not_cost_the_leadership(
+    redis: Redis, key_prefix: str
+) -> None:
+    counts: dict[str, int] = {}
+    finished = asyncio.Event()
+
+    async def slow() -> None:
+        await asyncio.sleep(0.6)
+        finished.set()
+
+    leader = Scheduler(
+        lock(redis, key_prefix, "a", ttl_ms=200), [Job("slow", slow, 60)], renew_seconds=0.03
+    )
+    standby = Scheduler(
+        lock(redis, key_prefix, "b", ttl_ms=200), [counting_job(counts, "b")], renew_seconds=0.03
+    )
+    running_leader = asyncio.create_task(leader.run())
+    await asyncio.sleep(0.05)
+    running_standby = asyncio.create_task(standby.run())
+
+    await asyncio.wait_for(finished.wait(), timeout=5)
+
+    assert leader.is_leader
+    assert counts == {}
+    await standby.aclose()
+    await leader.aclose()
+    await asyncio.gather(running_leader, running_standby)
+    assert not await redis.exists(leader.lock.key)
+
+
 async def test_a_failing_job_does_not_stop_the_others(redis: Redis, key_prefix: str) -> None:
     counts: dict[str, int] = {}
 
@@ -123,7 +153,9 @@ async def test_publish_due_moves_more_than_one_batch(
     for n in range(7):
         await queue.schedule(delayed, stream, {"n": str(n)}, delay_seconds=0)
 
-    assert await publish_due(queue, delayed) == 7
+    monkeypatch.setattr(service, "MAX_DUE_BATCHES", 2)
+    assert await publish_due(queue, delayed) == 6  # the rest waits for the next run
+    assert await publish_due(queue, delayed) == 1
     assert await redis.xlen(stream) == 7
 
 

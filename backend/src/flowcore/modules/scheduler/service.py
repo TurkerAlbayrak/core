@@ -1,8 +1,9 @@
 """The scheduler: periodic jobs that must run in exactly one process (05 §Scheduler).
 
 Several scheduler processes may run; they compete for a :class:`LeaderLock` and only
-the holder runs the jobs. The lock is renewed every ``renew_seconds`` and expires after
-its TTL, so a standby takes over within that time when the leader dies. Each job is
+the holder runs the jobs. The lock is renewed every ``renew_seconds``, also while a job
+runs, and expires after its TTL, so a standby takes over within that time when the leader
+dies. Each job is
 also safe to run twice (moving delayed messages is atomic, schedules are locked rows
 with an idempotency key), so a short overlap while leadership changes does no harm.
 """
@@ -38,34 +39,53 @@ class Scheduler:
         self.jobs = tuple(jobs)
         self._renew_seconds = renew_seconds
         self._stopping = asyncio.Event()
+        self._lock_in_use = asyncio.Lock()  # a renewal in progress must not undo a release
         self.is_leader = False
 
     async def run(self) -> None:
         """Renew leadership and run due jobs until :meth:`aclose`."""
-        next_renewal = 0.0
+        await self._renew_unless_stopping()
+        renewing = asyncio.create_task(self._keep_leadership())
         next_run = {job.name: 0.0 for job in self.jobs}
-        while not self._stopping.is_set():
-            now = time.monotonic()
-            if now >= next_renewal:
-                next_renewal = now + self._renew_seconds
-                await self._renew()
-            if self.is_leader:
+        try:
+            while not self._stopping.is_set():
                 for job in self.jobs:
+                    # Asked before every job: the one before may have taken long.
+                    if not self.is_leader or self._stopping.is_set():
+                        break
+                    now = time.monotonic()
                     if now >= next_run[job.name]:
                         next_run[job.name] = now + job.interval_seconds
                         await self._run_job(job)
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self._stopping.wait(), _TICK_SECONDS)
+                await self._pause(_TICK_SECONDS)
+        finally:
+            self._stopping.set()
+            await renewing
 
     async def aclose(self) -> None:
         """Stop and hand leadership over at once."""
         self._stopping.set()
-        if self.is_leader:
-            try:
-                await self.lock.release()
-            except Exception:
-                logger.exception("scheduler_release_failed")
-            self.is_leader = False
+        async with self._lock_in_use:
+            if self.is_leader:
+                try:
+                    await self.lock.release()
+                except Exception:
+                    logger.exception("scheduler_release_failed")
+                self.is_leader = False
+
+    async def _pause(self, seconds: float) -> None:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._stopping.wait(), seconds)
+
+    async def _keep_leadership(self) -> None:
+        while not self._stopping.is_set():
+            await self._pause(self._renew_seconds)
+            await self._renew_unless_stopping()
+
+    async def _renew_unless_stopping(self) -> None:
+        async with self._lock_in_use:
+            if not self._stopping.is_set():
+                await self._renew()
 
     async def _renew(self) -> None:
         try:
@@ -88,13 +108,18 @@ class Scheduler:
 
 
 DUE_BATCH = 100
+MAX_DUE_BATCHES = 50  # per run, so a large backlog does not keep the other jobs waiting
 
 
 async def publish_due(queue: TaskQueue, delayed: str) -> int:
-    """Move every due message of ``delayed`` to its stream; returns how many."""
+    """Move the due messages of ``delayed`` to their streams; returns how many.
+
+    What is left after :data:`MAX_DUE_BATCHES` waits for the next run.
+    """
     moved = 0
-    while True:
+    for _ in range(MAX_DUE_BATCHES):
         batch = await queue.publish_due(delayed, limit=DUE_BATCH)
         moved += batch
         if batch < DUE_BATCH:
-            return moved
+            break
+    return moved

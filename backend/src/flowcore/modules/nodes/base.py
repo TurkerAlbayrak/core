@@ -1,0 +1,148 @@
+"""The interface every node type implements.
+
+A node type declares its config, input and output item schemas as Pydantic models (the
+catalog publishes them as JSON Schema), validates its config, executes on a list of items
+within a timeout and classifies its own errors so the engine knows whether to retry.
+"""
+
+import asyncio
+import builtins
+import uuid
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any, ClassVar
+
+import structlog
+from pydantic import BaseModel, ConfigDict
+
+type Item = dict[str, Any]
+"""One unit of data flowing between nodes: a JSON object."""
+
+MAIN_PORT = "main"
+
+
+class NodeCategory(StrEnum):
+    TRIGGER = "trigger"
+    LOGIC = "logic"
+    DATA = "data"
+    INTEGRATION = "integration"
+
+
+class ErrorKind(StrEnum):
+    """How the engine reacts to a failed attempt."""
+
+    TRANSIENT = "transient"  # retry with backoff (timeouts, network, 5xx)
+    PERMANENT = "permanent"  # retrying cannot help (bad request, 4xx)
+    USER = "user"  # the workflow itself is wrong (missing field, bad config)
+
+
+@dataclass(frozen=True, slots=True)
+class ValidationIssue:
+    """A problem found before execution. ``path`` points into the checked document."""
+
+    code: str
+    message: str
+    path: tuple[str | int, ...] = ()
+    node_id: str | None = None
+
+
+class NodeError(Exception):
+    """An error raised by a node with an explicit kind."""
+
+    def __init__(self, message: str, *, kind: ErrorKind = ErrorKind.PERMANENT) -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+class NodeTimeoutError(NodeError):
+    def __init__(self, timeout_seconds: float) -> None:
+        super().__init__(f"Node timed out after {timeout_seconds:g}s", kind=ErrorKind.TRANSIENT)
+
+
+class EmptyConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+@dataclass(frozen=True, slots=True)
+class NodeContext:
+    """What a node may know about the run it is part of."""
+
+    node_id: str
+    execution_id: uuid.UUID | None = None
+    attempt: int = 1
+    logger: Any = field(default_factory=lambda: structlog.get_logger("flowcore.nodes"))
+
+
+@dataclass(slots=True)
+class NodeResult:
+    """Output items per output port, plus free-form metadata about the run."""
+
+    outputs: dict[str, list[Item]]
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def main(cls, items: list[Item], **metadata: Any) -> "NodeResult":
+        return cls(outputs={MAIN_PORT: items}, metadata=metadata)
+
+
+class Node[ConfigT: BaseModel](ABC):
+    """Base class of every node type.
+
+    Subclasses set the class attributes and implement :meth:`execute`. ``input_model`` and
+    ``output_model`` describe one item; ``None`` means the shape is not known in advance
+    (for example, a transform whose output depends on its config).
+    """
+
+    # Shadows the builtin inside the class body, hence ``builtins.type`` below.
+    type: ClassVar[str]  # "<category>.<name>", e.g. "logic.if"
+    category: ClassVar[NodeCategory]
+    title: ClassVar[str]
+    description: ClassVar[str] = ""
+    config_model: ClassVar[builtins.type[BaseModel]] = EmptyConfig
+    input_model: ClassVar[builtins.type[BaseModel] | None] = None
+    output_model: ClassVar[builtins.type[BaseModel] | None] = None
+    input_ports: ClassVar[tuple[str, ...]] = (MAIN_PORT,)
+    output_ports: ClassVar[tuple[str, ...]] = (MAIN_PORT,)
+    default_timeout_seconds: ClassVar[float] = 60
+    long_running: ClassVar[bool] = False  # routed to the long-running worker pool
+
+    def __init__(self, config: ConfigT) -> None:
+        self.config = config
+
+    @classmethod
+    def from_config(cls, raw: dict[str, Any]) -> "Node[Any]":
+        """Build a node from a raw config; raises ``pydantic.ValidationError`` if invalid."""
+        config: Any = cls.config_model.model_validate(raw)
+        return cls(config)
+
+    def validate(self) -> list[ValidationIssue]:
+        """Checks beyond the config schema (rules that span several fields)."""
+        return []
+
+    @abstractmethod
+    async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult: ...
+
+    def classify_error(self, exc: Exception) -> ErrorKind:
+        match exc:
+            case NodeError():
+                return exc.kind
+            case TimeoutError() | ConnectionError():
+                return ErrorKind.TRANSIENT
+            case _:
+                return ErrorKind.PERMANENT
+
+    async def run(
+        self, ctx: NodeContext, items: list[Item], *, timeout_seconds: float | None = None
+    ) -> NodeResult:
+        """Execute within a timeout (the node's default unless the workflow overrides it)."""
+        limit = timeout_seconds or self.default_timeout_seconds
+        deadline = asyncio.timeout(limit)
+        try:
+            async with deadline:
+                return await self.execute(ctx, items)
+        except TimeoutError as exc:
+            # A TimeoutError raised by the node itself (e.g. its own client) is left as is.
+            if deadline.expired():
+                raise NodeTimeoutError(limit) from exc
+            raise

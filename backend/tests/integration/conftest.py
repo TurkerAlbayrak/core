@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
 from redis.asyncio import Redis
 from sqlalchemy import URL, make_url, pool, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -94,6 +95,16 @@ async def session(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
             await transaction.rollback()
 
 
+async def _open(engine: AsyncEngine) -> list[str]:
+    """The last statement of every connection that is inside a transaction."""
+    query = text(
+        "SELECT state || ': ' || query FROM pg_stat_activity WHERE datname = current_database()"
+        " AND pid <> pg_backend_pid() AND xact_start IS NOT NULL"
+    )
+    async with engine.connect() as connection:
+        return list((await connection.scalars(query)).all())
+
+
 @pytest.fixture
 async def committing_sessions(
     engine: AsyncEngine,
@@ -107,7 +118,12 @@ async def committing_sessions(
     yield async_sessionmaker(engine, expire_on_commit=False)
     tables = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
     async with engine.begin() as connection:
-        await connection.execute(text(f"TRUNCATE {tables} CASCADE"))
+        # A transaction the test left open would block this forever: fail and name it instead.
+        await connection.execute(text("SET LOCAL lock_timeout = '10s'"))
+        try:
+            await connection.execute(text(f"TRUNCATE {tables} CASCADE"))
+        except DBAPIError as exc:
+            raise AssertionError(f"Transactions left open: {await _open(engine)}") from exc
 
 
 @pytest.fixture

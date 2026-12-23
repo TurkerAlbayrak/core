@@ -243,3 +243,57 @@ async def test_unreadable_messages_are_dropped_without_stopping_anyone(
             await asyncio.sleep(0.02)
         else:
             raise AssertionError(f"Messages left pending on {stream}")
+
+
+class LimitedNode(_TestNode):
+    """One at a time; each run takes far longer than a worker's grace period."""
+
+    type = "data.test_limited"
+    max_concurrency = 1
+    started: ClassVar[asyncio.Queue[str]]
+
+    async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult:
+        self.started.put_nowait(ctx.node_id)
+        await asyncio.sleep(4)
+        return NodeResult.main(items)
+
+
+async def test_shutdown_does_not_start_tasks_waiting_for_a_slot(
+    committing_sessions: Sessions,
+    orchestrator: Orchestrator,
+    dispatcher: QueueDispatcher,
+    start_worker: StartWorker,
+    redis: Redis,
+    streams: Streams,
+) -> None:
+    orchestrator.registry.register(LimitedNode)
+    LimitedNode.started = asyncio.Queue()
+    worker = await start_worker("worker-a")
+    names = ["a", "b", "c"]
+    definition = {
+        "nodes": [
+            node("start", "trigger.manual"),
+            *(node(name, "data.test_limited") for name in names),
+        ],
+        "edges": [edge("start", name) for name in names],
+    }
+    execution_id = await create_execution(committing_sessions, definition)
+    await dispatcher.submit(execution_id)
+    running = await asyncio.wait_for(LimitedNode.started.get(), timeout=5)
+    for _ in range(100):  # until the worker holds all three
+        if (await redis.xpending(streams.tasks, WORKERS))["pending"] == 3:
+            break
+        await asyncio.sleep(0.02)
+
+    async with asyncio.timeout(2):  # less than one more run would take
+        await worker.aclose(grace_seconds=0.1)
+
+    _, runs = await load(committing_sessions, execution_id)
+    assert statuses(runs) == {
+        "start": NodeRunStatus.SUCCEEDED,
+        **dict.fromkeys(names, NodeRunStatus.QUEUED),
+        running: NodeRunStatus.RUNNING,
+    }
+    assert LimitedNode.started.empty()
+    # Nothing is lost: all three are still pending.
+    assert (await redis.xpending(streams.tasks, WORKERS))["pending"] == 3

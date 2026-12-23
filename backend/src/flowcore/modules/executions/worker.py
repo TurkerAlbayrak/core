@@ -27,7 +27,7 @@ logger = get_logger(__name__)
 
 
 class WorkerStoppedError(Exception):
-    """A node run was interrupted because the worker shut down."""
+    """A task was not started, or its node was interrupted, because the worker shut down."""
 
 
 class Worker:
@@ -56,6 +56,8 @@ class Worker:
         )
         self._limits = NodeTypeLimits(orchestrator.registry)
         self._nodes: set[asyncio.Task[TaskOutcome]] = set()  # what shutdown may interrupt
+        self._stopping = False  # start no more tasks
+        self._interrupting = False  # the grace period is over: start no more nodes
 
     async def run(self) -> None:
         """Take tasks until :meth:`stop`; tasks already taken may still be running."""
@@ -63,6 +65,8 @@ class Worker:
         await self._consumer.run()
 
     def stop(self) -> None:
+        """Take and start no more tasks; one waiting for a node type's slot stays pending."""
+        self._stopping = True
         self._consumer.stop()
 
     async def aclose(self, *, grace_seconds: float = 30) -> None:
@@ -76,6 +80,7 @@ class Worker:
             await asyncio.wait_for(asyncio.shield(self._consumer.drain()), grace_seconds)
         except TimeoutError:
             logger.warning("worker_interrupting_nodes", count=len(self._nodes))
+            self._interrupting = True
             for node in list(self._nodes):
                 node.cancel()
             await self._consumer.drain()
@@ -95,9 +100,13 @@ class Worker:
 
     async def _run(self, task: Task) -> TaskOutcome | None:
         """The node's outcome, or ``None`` if the task must not run (any more)."""
+        if self._stopping:  # also after waiting for a slot
+            raise WorkerStoppedError(f"{task.node_id!r} was not started before shutdown")
         started = await self.orchestrator.begin(task, worker_id=self.worker_id)
         if started is None:
             return None
+        if self._interrupting:
+            raise WorkerStoppedError(f"{task.node_id!r} was interrupted by shutdown")
         node = asyncio.create_task(execute_node(started, task))
         self._nodes.add(node)
         node.add_done_callback(self._nodes.discard)

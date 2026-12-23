@@ -140,13 +140,17 @@ def secrets_match(value: str, expected_hash: str) -> bool:
 SIGNATURE_PREFIX = "sha256="
 
 
-def sign(secret: str, body: bytes) -> str:
-    """``sha256=<hex HMAC-SHA256 of body>``, the X-FlowCore-Signature header value."""
-    return SIGNATURE_PREFIX + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+def sign(secret: str, body: bytes, timestamp: int) -> str:
+    """The X-FlowCore-Signature header value of a request sent at ``timestamp``.
+
+    ``sha256=<hex HMAC-SHA256 of "{timestamp}.{body}">``, with the epoch seconds that the
+    request also sends as X-FlowCore-Timestamp.
+    """
+    signed = f"{timestamp}.".encode() + body
+    return SIGNATURE_PREFIX + hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
 
 
-def signature_matches(secret: str, body: bytes, signature: str | None) -> bool:
-    if signature is None:
-        return False
+def signature_matches(secret: str, body: bytes, timestamp: int, signature: str) -> bool:
     # Constant time, so the response time does not reveal how much of it matched.
-    return hmac.compare_digest(sign(secret, body).encode(), signature.strip().encode())
+    expected = sign(secret, body, timestamp)
+    return hmac.compare_digest(expected.encode(), signature.strip().encode())

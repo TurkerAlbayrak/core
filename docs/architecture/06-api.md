@@ -127,7 +127,7 @@ Worker'lar ve kuyruklar tek bir workspace'e değil bütün sisteme aittir: bir w
 ### Trigger
 | Yöntem | Yol | Açıklama | Yetki | Gün |
 |---|---|---|---|---|
-| POST | `/hooks/{path_token}` | Webhook; `X-FlowCore-Signature: sha256=…` HMAC | imza | 11 |
+| POST | `/hooks/{path_token}` | Webhook; `X-FlowCore-Timestamp` + `X-FlowCore-Signature: sha256=…` HMAC | imza | 11 |
 | GET / POST / DELETE | `/api/v1/workspaces/{ws}/workflows/{id}/webhooks[/{wid}]` | Webhook oluştur (secret bir kez gösterilir), listele, sil | editor (GET: viewer) | 11 |
 | POST | `/api/v1/workspaces/{ws}/events/{event}` | HTTP event: `trigger.event` ile dinleyen her aktif workflow'u başlatır | editor | 11 |
 | GET / POST / PATCH / DELETE | `/api/v1/workspaces/{ws}/workflows/{id}/schedules[/{sid}]` | Cron tanımları | editor | 11 |

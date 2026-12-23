@@ -1,6 +1,7 @@
 """Webhooks: managing them and starting workflows with signed requests."""
 
 import json
+import time
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -74,6 +75,14 @@ async def hook(api_client: AsyncClient, headers: dict[str, str], base: str) -> d
     return data
 
 
+def signed(secret: str, body: bytes, *, age: int = 0) -> dict[str, str]:
+    timestamp = int(time.time()) - age
+    return {
+        "X-FlowCore-Timestamp": str(timestamp),
+        "X-FlowCore-Signature": sign(secret, body, timestamp),
+    }
+
+
 async def call(
     api_client: AsyncClient,
     hook: dict[str, Any],
@@ -83,11 +92,11 @@ async def call(
     extra: dict[str, str] | None = None,
 ) -> Any:
     body = json.dumps(payload).encode()
-    signature = sign(secret or hook["secret"], body)
     return await api_client.post(
         hook["path"],
         content=body,
-        headers={"Content-Type": "application/json", "X-FlowCore-Signature": signature}
+        headers={"Content-Type": "application/json"}
+        | signed(secret or hook["secret"], body)
         | (extra or {}),
     )
 
@@ -126,9 +135,7 @@ async def test_a_signed_request_starts_the_workflow(
 async def test_an_empty_body_is_an_empty_payload(
     api_client: AsyncClient, hook: dict[str, Any], dispatcher: RecordingDispatcher
 ) -> None:
-    response = await api_client.post(
-        hook["path"], headers={"X-FlowCore-Signature": sign(hook["secret"], b"")}
-    )
+    response = await api_client.post(hook["path"], headers=signed(hook["secret"], b""))
 
     assert response.status_code == 202
 
@@ -153,7 +160,9 @@ async def test_a_missing_or_wrong_signature_is_refused(
     dispatcher: RecordingDispatcher,
     signature: str | None,
 ) -> None:
-    headers = {} if signature is None else {"X-FlowCore-Signature": signature}
+    headers = {"X-FlowCore-Timestamp": str(int(time.time()))}
+    if signature is not None:
+        headers["X-FlowCore-Signature"] = signature
 
     response = await api_client.post(hook["path"], content=b'{"a": 1}', headers=headers)
 
@@ -161,6 +170,38 @@ async def test_a_missing_or_wrong_signature_is_refused(
     assert response.json()["error"]["code"] == "webhook.invalid_signature"
     assert "WWW-Authenticate" not in response.headers
     assert dispatcher.submitted == []
+
+
+@pytest.mark.parametrize("age", [301, -330])
+async def test_a_request_signed_too_long_ago_is_refused(
+    api_client: AsyncClient, hook: dict[str, Any], dispatcher: RecordingDispatcher, age: int
+) -> None:
+    old = signed(hook["secret"], b"{}", age=age)
+
+    response = await api_client.post(hook["path"], content=b"{}", headers=old)
+
+    assert response.status_code == 401
+    assert dispatcher.submitted == []
+
+
+@pytest.mark.parametrize("timestamp", [None, "", "yesterday", "-1", "9" * 5000])
+async def test_the_timestamp_is_part_of_the_signature(
+    api_client: AsyncClient,
+    hook: dict[str, Any],
+    dispatcher: RecordingDispatcher,
+    timestamp: str | None,
+) -> None:
+    old = signed(hook["secret"], b"{}", age=3600)
+    fresh = signed(hook["secret"], b"{}")
+    # A captured request with a new timestamp no longer matches its signature.
+    moved = old | {"X-FlowCore-Timestamp": fresh["X-FlowCore-Timestamp"]}
+    assert (await api_client.post(hook["path"], headers=moved)).status_code == 401
+
+    headers = {k: v for k, v in fresh.items() if k != "X-FlowCore-Timestamp"}
+    if timestamp is not None:
+        headers["X-FlowCore-Timestamp"] = timestamp
+    response = await api_client.post(hook["path"], content=b"{}", headers=headers)
+    assert response.status_code == 401
 
 
 async def test_a_signature_with_another_secret_is_refused(
@@ -176,7 +217,7 @@ async def test_a_body_that_is_not_a_json_object_is_refused(
     api_client: AsyncClient, hook: dict[str, Any], dispatcher: RecordingDispatcher, body: bytes
 ) -> None:
     response = await api_client.post(
-        hook["path"], content=body, headers={"X-FlowCore-Signature": sign(hook["secret"], body)}
+        hook["path"], content=body, headers=signed(hook["secret"], body)
     )
 
     assert response.status_code == 422

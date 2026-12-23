@@ -140,7 +140,17 @@ async def receive_webhook(
     dispatcher: DispatcherDep,
     signature: Annotated[
         str | None,
-        Header(alias="X-FlowCore-Signature", description="sha256=<hex HMAC-SHA256 of the body>"),
+        Header(
+            alias="X-FlowCore-Signature",
+            description='sha256=<hex HMAC-SHA256 of "{timestamp}.{body}">',
+        ),
+    ] = None,
+    timestamp: Annotated[
+        str | None,
+        Header(
+            alias="X-FlowCore-Timestamp",
+            description="Epoch seconds when the request was signed; at most 5 minutes off",
+        ),
     ] = None,
     idempotency_key: Annotated[
         str | None,
@@ -164,6 +174,7 @@ async def receive_webhook(
         session,
         path_token,
         bytes(body),
+        timestamp=timestamp,
         signature=signature,
         idempotency_key=idempotency_key,
     )

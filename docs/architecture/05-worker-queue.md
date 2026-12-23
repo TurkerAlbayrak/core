@@ -96,7 +96,7 @@ flowchart LR
 ```
 
 - Gecikmeli kuyruğu taşıyan Lua betiği `ZRANGEBYSCORE` + `ZREM` + `XADD`'i atomik yapar; iki scheduler aynı işi iki kez taşıyamaz.
-- Scheduler servisi gelene kadar (Gün 11) taşıma işini her API sürecindeki `QueueDispatcher` 500 ms'de bir yapar; Lua betiği atomik olduğu için birden çok süreç güvenlidir. Skor ve "şimdi" Redis'in saatinden (`TIME`) okunur.
+- Taşıma işini scheduler servisi 500 ms'de bir yapar (Gün 10'da geçici olarak her API sürecindeydi). Skor ve "şimdi" Redis'in saatinden (`TIME`) okunur.
 - **DLQ kaydı:** `dead_letters` tablosu (PostgreSQL), node run'ı `failed` yapan transaction'da yazılır: sebep (`retries_exhausted` | `engine_error`), son hata, node'un tüm attempt'lerinin özeti, son worker, zaman. Redis stream yerine tablo seçildi: kayıtlar workspace kapsamlı listelenir, stream kırpmasından (`MAXLEN`) etkilenmez ve execution ile ilişkilidir. `GET /dlq` listeler; `POST /dlq/{id}/requeue` execution'ı retry eder (yeni attempt'ler, kayıt `requeued`); `DELETE /dlq/{id}` kaydı kapatır (`closed`).
 - `permanent` / `user` hatalar DLQ'ya girmez: tekrar denense aynı şekilde düşer; execution'ın `error` alanı ve node run'lar yeterli kayıttır.
 - **Zehirli mesaj:** ayrıştırılamayan mesaj doğrudan DLQ'ya gider, worker'ı çökertmez.
@@ -113,7 +113,7 @@ flowchart LR
 - Lider seçimi: `SET fc:lock:scheduler <id> NX PX 10000`, her 3 sn yenilenir (yalnızca sahibi yenileyebilir — Lua). Lider ölürse ≤ 10 sn içinde yedek devralır.
 - Görevler (yalnızca lider):
   - `fc:delayed` taşıma (her 500 ms)
-  - Cron: `schedules.next_run_at <= now()` → execution oluştur (idempotency_key = `schedule_id:planlanan_zaman`) → `next_run_at` güncelle
+  - Cron (her 1 sn): `enabled AND next_run_at <= now()` satırları `FOR UPDATE SKIP LOCKED` ile alınır → aktif workflow ise execution oluştur (idempotency_key = `schedule:{id}:{planlanan_zaman}`) → `next_run_at` = şimdiden sonraki ilk zaman (kaçan çalıştırmalar tekrar oynatılmaz) → commit sonrası `fc:control`'e `execution.start`
   - Onay süre aşımı: `approvals.status = pending AND expires_at <= now()`
   - Outbox emniyet taraması: 30 sn'den eski yayınlanmamış satırlar
 

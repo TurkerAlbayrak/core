@@ -6,6 +6,7 @@ Used by Alembic and the test suite; application code imports models from their o
 from flowcore.core.db import Base
 from flowcore.modules.auth.models import RefreshToken, User
 from flowcore.modules.executions.models import DeadLetter, Execution, NodeRun
+from flowcore.modules.triggers.models import Schedule, Webhook
 from flowcore.modules.workflows.models import Workflow, WorkflowVersion
 from flowcore.modules.workspaces.models import ApiKey, Workspace, WorkspaceMember, WorkspaceRole
 
@@ -16,7 +17,9 @@ __all__ = [
     "Execution",
     "NodeRun",
     "RefreshToken",
+    "Schedule",
     "User",
+    "Webhook",
     "Workflow",
     "WorkflowVersion",
     "Workspace",

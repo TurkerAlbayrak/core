@@ -108,7 +108,6 @@ def make(orchestrator: FailingOrchestrator) -> tuple[QueueDispatcher, StreamsInM
         queue,
         name="api",
         block_ms=5,
-        delayed_poll_seconds=0.005,
     )
     return dispatcher, queue
 
@@ -156,34 +155,12 @@ async def test_the_message_stays_pending_when_even_the_abort_fails() -> None:
 
 async def test_delayed_tasks_wait_in_the_queue_not_in_the_process() -> None:
     dispatcher, queue = make(FailingOrchestrator())
-    soon = Task(EXECUTION, "soon", 2, delay_seconds=0.01)
-    late = Task(EXECUTION, "late", 2, delay_seconds=60)
+    later = Task(EXECUTION, "later", 2, delay_seconds=60)
 
-    await dispatcher.dispatch([soon, late, Task(EXECUTION, "now", 1)])
-    await run_briefly(dispatcher)
+    await dispatcher.dispatch([later, Task(EXECUTION, "now", 1)])
 
     published = [m["node_id"] for m in queue.published[dispatcher.streams.tasks]]
-    assert published == ["now", "soon"]
-    # Still scheduled after the dispatcher stopped: the next one publishes it.
+    assert published == ["now"]
+    # The scheduler publishes it when it is due, whatever happens to this process.
     [(_, stream, message)] = queue.delayed[dispatcher.streams.delayed]
-    assert (stream, message["node_id"]) == (dispatcher.streams.tasks, "late")
-
-
-async def test_publishing_due_tasks_survives_a_queue_error() -> None:
-    dispatcher, queue = make(FailingOrchestrator())
-    failures = 0
-    publish_due = queue.publish_due
-
-    async def flaky_publish_due(delayed: str, *, limit: int) -> int:
-        nonlocal failures
-        if failures < 2:
-            failures += 1
-            raise ConnectionError("redis is down")
-        return await publish_due(delayed, limit=limit)
-
-    queue.publish_due = flaky_publish_due  # type: ignore[method-assign]
-    await dispatcher.dispatch([Task(EXECUTION, "retry", 2, delay_seconds=0.001)])
-
-    await run_briefly(dispatcher)
-
-    assert [m["node_id"] for m in queue.published[dispatcher.streams.tasks]] == ["retry"]
+    assert (stream, message["node_id"]) == (dispatcher.streams.tasks, "later")

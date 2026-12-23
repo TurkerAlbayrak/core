@@ -8,6 +8,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
+from functools import partial
 from typing import ClassVar
 
 import pytest
@@ -36,6 +37,8 @@ from flowcore.modules.nodes.builtin import BUILTIN_NODES
 from flowcore.modules.nodes.registry import NodeRegistry
 from flowcore.modules.queue.redis_streams import RedisStreamsQueue
 from flowcore.modules.queue.registry import WorkerRegistry
+from flowcore.modules.scheduler.leader import LeaderLock
+from flowcore.modules.scheduler.service import Job, Scheduler, publish_due
 from tests.engine import Sessions, create_execution, edge, load, node, statuses
 
 pytestmark = pytest.mark.integration
@@ -143,6 +146,19 @@ async def dispatcher(
     await running
 
 
+@pytest.fixture(autouse=True)
+async def scheduler(redis: Redis, streams: Streams, key_prefix: str) -> AsyncIterator[None]:
+    """Moves due retries, as the scheduler process does."""
+    scheduler = Scheduler(
+        LeaderLock(redis, f"{key_prefix}:lock:scheduler", "scheduler-1"),
+        [Job("delayed", partial(publish_due, RedisStreamsQueue(redis), streams.delayed), 0.02)],
+    )
+    running = asyncio.create_task(scheduler.run())
+    yield
+    await scheduler.aclose()
+    await running
+
+
 @pytest.fixture
 def registry(redis: Redis, key_prefix: str) -> WorkerRegistry:
     return WorkerRegistry(redis, prefix=key_prefix, ttl_seconds=0.3)
@@ -161,7 +177,6 @@ def make_dispatcher(
         name=name,
         streams=streams,
         block_ms=50,
-        delayed_poll_seconds=0.02,
         registry=registry,
         heartbeat_seconds=0.05,
         recovery_seconds=0.05,

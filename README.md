@@ -404,12 +404,33 @@ $env:FLOWCORE_EXECUTION_MODE = "queue"; uv run python -m flowcore.worker
 | Worker | `FLOWCORE_WORKER_CONCURRENCY` (varsayılan 10) kadar görevi aynı anda çalıştırır; yalnızca boş slot sayısı kadar mesaj okur, böylece meşgul worker iş biriktirmez ve iş boştaki worker'lara gider. `node_runs.worker_id` = `host:pid` |
 | Kapanış | SIGTERM/SIGINT: yeni görev alınmaz ve başlatılmaz (node tipi slotu bekleyenler pending kalır), çalışan node'lara `FLOWCORE_WORKER_SHUTDOWN_GRACE_SECONDS` (30 sn) verilir, sonra yalnızca node kodu kesilir; transaction'lar yarıda bırakılmaz. Compose `stop_grace_period: 40s` |
 | İptal | DB'de hemen iptal edilir; worker'da hâlâ çalışan node durdurulmaz, bitince sonucu yok sayılır (yan etkisi, örneğin HTTP isteği, gerçekleşir). Worker'a iptal sinyali (`fc:cancel:{execution_id}`) henüz yok |
-| Gecikmeli kuyruk | Retry backoff'u süreçte değil Redis'te bekler: `fc:delayed` sorted set, skor = Redis saatine göre bitiş zamanı (ms). Her `QueueDispatcher` 500 ms'de bir zamanı gelenleri tek Lua betiğiyle (`ZRANGEBYSCORE` + `ZREM` + `XADD`) hedef stream'e taşır; birden çok API süreci aynı mesajı iki kez yayımlayamaz, API yeniden başlasa da bekleyen retry kaybolmaz. Aynı mesaj tekrar planlanırsa tek kopya kalır. Gün 11'de bu iş scheduler'a geçer |
+| Gecikmeli kuyruk | Retry backoff'u süreçte değil Redis'te bekler: `fc:delayed` sorted set, skor = Redis saatine göre bitiş zamanı (ms). Scheduler servisi 500 ms'de bir zamanı gelenleri tek Lua betiğiyle (`ZRANGEBYSCORE` + `ZREM` + `XADD`) hedef stream'e taşır; aynı mesaj iki kez yayımlanamaz, API yeniden başlasa da bekleyen retry kaybolmaz |
+| Scheduler | `python -m flowcore.scheduler` (compose: `scheduler`). Lider kilidi `fc:lock:scheduler` (`SET NX PX 10000`, 3 sn'de bir, uzun süren iş sırasında da, yalnızca sahibi Lua ile yeniler); işleri yalnızca lider çalıştırır, `--scale scheduler=2` ile yedek lider ölünce ≤ 10 sn'de devralır, kapanışta kilidi hemen bırakır. İşler: gecikmeli kuyruk (500 ms), cron schedule'ları (1 sn) |
 | Öncelik | Görev üç şeritten birine gider: önceliği 5+ olan execution'ın görevleri `fc:tasks:high`, `long_running` node tipleri `fc:tasks:long`, geri kalanı `fc:tasks:default`. Varsayılan havuz önce `high`'ı, boşsa `default`'u okur ve yalnızca sonuncusunda bekler; her 10 okumadan biri `default`'tan başlar (açlık olmaz). `FLOWCORE_WORKER_POOL=long` ile başlayan worker (`workers-long` grubu, compose'da `worker-long`) yalnızca `long`'u okur |
 | Heartbeat | Her worker ve API süreci 5 sn'de bir `fc:worker:{id}` hash'ine (TTL 15 sn) rol, havuz, kapasite, `in_flight`, CPU ve bellek yazar; son vuruş `fc:workers` sorted set'inde tutulur. Kapanışta kaydını siler. Hash'i süresi dolan süreç `offline` sayılır, bir gün sonra listeden düşer |
 | Kurtarma | Okuyucular 5 sn'de bir grubun 15 sn'den uzun süredir ack'lenmemiş mesajlarına bakar (`XPENDING`) ve yalnızca sahibi canlı olmayanları (ya da kendi adına kalıp şu an işlemediklerini) `XCLAIM` ile alır. `XAUTOCLAIM` kullanılmaz: uzun süren bir node'un mesajını canlı worker'dan çalardı. Devralınan görevin node run'ı hâlâ `running` ise aynı attempt yeni worker'da baştan çalışır (aynı `idempotency_key`); 3 teslimattan sonra çalıştırılmaz, `transient` hata olarak kaydedilir (retry politikası ve DLQ devreye girer). Orchestrator mesajları da aynı şekilde başka API sürecine geçer |
 | İzleme | `GET /api/v1/system/workers` (süreçler, durum, kapasite, CPU/RAM) ve `GET /api/v1/system/queues` (stream uzunluğu, grup başına pending, okunmamış ve en eski bekleme süresi, gecikmeli set). Yalnızca `users.is_platform_admin` (API'den verilmez: `UPDATE users SET is_platform_admin = true WHERE email = '…'`) |
 | Bilinen eksikler | Commit ile yayımlama arasında API süreci ölürse node run `queued` kalır (yayımlanmamış görev taraması Gün 12) |
+
+### Trigger'lar
+
+Webhook, schedule ve event yalnızca **aktif** (`is_active`) workflow'un aktif sürümünü başlatır; manuel çalıştırma her zaman çalışır. Hepsi `queue` modunda çalışan engine'e `fc:control` üzerinden gider.
+
+| Trigger | Kullanım |
+|---|---|
+| Schedule | `POST /api/v1/workspaces/{ws}/workflows/{id}/schedules` `{"cron": "0 9 * * 1-5", "timezone": "Europe/Istanbul", "input": {}}`; GET / PATCH / DELETE `…/schedules/{sid}`. Beş alanlı cron, IANA saat dilimi (yaz saati dahil). Scheduler zamanı gelen satırları `FOR UPDATE SKIP LOCKED` ile alır, `schedule:{id}:{zaman}` idempotency anahtarıyla execution açar, payload'a `scheduled_at` ekler. Scheduler kapalıyken kaçan çalıştırmalar tek bir çalıştırmaya iner; tekrar açılan schedule şimdiden devam eder |
+| Webhook | `POST …/workflows/{id}/webhooks` → `path` ve **bir kez gösterilen** `secret`. Çağıran `POST /hooks/{token}` gönderir, `X-FlowCore-Timestamp: <epoch saniye>` ve `X-FlowCore-Signature: sha256=<"{timestamp}.{gövde}" metninin HMAC-SHA256 hex'i>` ile; gövde (≤ 1 MiB, JSON nesnesi ya da boş) payload olur. `Idempotency-Key` ile aynı olayın tekrarı ilk execution'ı döner. Yanlış imza ya da 5 dakikadan eski (veya ileri) zaman damgası 401: ele geçirilen istek sonradan tekrar gönderilemez; pasif workflow 409. Secret imzayı doğrulamak için düz saklanır; Gün 21'de credential'larla birlikte şifrelenir |
+| Event | Workflow `trigger.event` node'u (`{"event": "order.created"}`) ile dinler. `POST /api/v1/workspaces/{ws}/events/{event}` `{"input": {...}}` dinleyen her aktif workflow için bir execution açar (fan-out), editor yetkisi / API key ister |
+
+İmza örneği (PowerShell):
+
+```powershell
+$body = '{"order": 42}'
+$ts = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$hmac = [System.Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($secret))
+$sig = "sha256=" + (($hmac.ComputeHash([Text.Encoding]::UTF8.GetBytes("$ts.$body")) | ForEach-Object { $_.ToString("x2") }) -join "")
+Invoke-RestMethod -Method Post -Uri "http://localhost:8000$path" -Body $body -ContentType "application/json" -Headers @{ "X-FlowCore-Timestamp" = "$ts"; "X-FlowCore-Signature" = $sig }
+```
 
 ---
 

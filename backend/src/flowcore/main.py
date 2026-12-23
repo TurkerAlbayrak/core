@@ -15,6 +15,7 @@ from flowcore.core.middleware import RequestIdMiddleware
 from flowcore.core.redis import create_redis, ping_redis
 from flowcore.modules.auth.router import router as auth_router
 from flowcore.modules.monitoring.router import router as monitoring_router
+from flowcore.modules.nodes.router import router as nodes_router
 from flowcore.modules.workspaces.router import router as workspaces_router
 
 logger = get_logger(__name__)
@@ -57,6 +58,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(monitoring_router)
     app.include_router(auth_router)
     app.include_router(workspaces_router)
+    app.include_router(nodes_router)
     return app
 
 

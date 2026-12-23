@@ -10,12 +10,14 @@ core by exposing an entry point in the ``flowcore.nodes`` group that points eith
 
 import re
 from collections.abc import Callable, Iterable
+from functools import lru_cache
 from importlib.metadata import EntryPoint, entry_points
 from typing import Any
 
 from flowcore.core.errors import NotFoundError
 from flowcore.core.logging import get_logger
 from flowcore.modules.nodes.base import Node
+from flowcore.modules.nodes.builtin import BUILTIN_NODES
 
 logger = get_logger(__name__)
 
@@ -83,3 +85,12 @@ class NodeRegistry:
                     raise TypeError("entry point must be a Node subclass or a callable")
             except Exception:
                 logger.exception("node_plugin_failed", entry_point=entry.name, value=entry.value)
+
+
+@lru_cache(maxsize=1)
+def get_registry() -> NodeRegistry:
+    """The process-wide registry: built-in nodes plus installed plugins."""
+    registry = NodeRegistry()
+    registry.register_all(BUILTIN_NODES)
+    registry.load_entry_points()
+    return registry

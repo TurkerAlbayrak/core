@@ -101,6 +101,9 @@ class _PinnedSMTP(smtplib.SMTP):
                 socket.socket.shutdown(sock, socket.SHUT_RDWR)
 
     def _get_socket(self, host: str, port: int, timeout: float) -> socket.socket:
+        # starttls() checks the certificate for ``_host``, which only the constructor sets,
+        # and only if it is to connect at once.
+        self._host = host
         return socket.create_connection((self._address, port), timeout, self.source_address)
 
 

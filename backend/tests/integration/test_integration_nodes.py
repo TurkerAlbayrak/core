@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import ipaddress
+import ssl
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -354,3 +355,30 @@ async def test_smtp_error_after_the_message_was_accepted_is_ignored(
     fake.quit_reply = b"421 too busy to say goodbye\r\n"
     (item,) = (await smtp_node(port).run(CTX, [{}])).outputs["main"]
     assert item["sent"] is True
+
+
+async def test_smtp_starttls_checks_the_certificate_for_the_host() -> None:
+    names: list[str | None] = []
+
+    class RecordingContext(ssl.SSLContext):
+        def wrap_socket(self, *args: Any, server_hostname: Any = None, **kwargs: Any) -> Any:
+            names.append(server_hostname)
+            raise ssl.SSLError("stop here")
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(b"220 fake\r\n")
+        await reader.readline()
+        writer.write(b"250-fake\r\n250 STARTTLS\r\n")
+        await reader.readline()
+        writer.write(b"220 go ahead\r\n")
+        await writer.drain()
+        await reader.read()
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    async with server:
+        config = smtp_node(server.sockets[0].getsockname()[1], security="starttls").config
+        context = RecordingContext(ssl.PROTOCOL_TLS_CLIENT)
+        with pytest.raises(ssl.SSLError, match="stop here"):
+            await SmtpEmailNode(config, policy=LOCAL, tls_context=context).run(CTX, [{}])
+    assert names == ["127.0.0.1"]

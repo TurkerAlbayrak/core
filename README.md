@@ -329,10 +329,11 @@ Invoke-RestMethod "$wsUrl/workflows" -Method Post -Headers $auth -ContentType "a
 | Konu | Davranış |
 |---|---|
 | Node'lar | `trigger.manual`, `logic.if` (yapısal koşullar → `true`/`false` portu), `data.transform` (rename/set/remove/keep), `integration.http_request`. Yeni node `flowcore.nodes` entry point'i ile çekirdeğe dokunmadan eklenir |
-| Doğrulama | Benzersiz id, kayıtlı tip, config şeması, tek trigger, var olan node/port'lara kenar, döngü yok (döngü yolu raporlanır), bağlantısız/erişilemeyen node yok, item şeması uyumu, `{{ $node.<id> }}` yalnızca ata node'lara. Tüm sorunlar tek seferde döner |
+| Doğrulama | Benzersiz id, kayıtlı tip, config şeması, tek trigger, var olan node/port'lara kenar, döngü yok (döngü yolu raporlanır), bağlantısız/erişilemeyen node yok, item şeması uyumu, expression sözdizimi, yalnızca `$node`, `$input`, `$execution` değişkenleri ve `{{ $node.<id> }}` yalnızca ata node'lara. Tüm sorunlar tek seferde döner |
+| Expression'lar | Config içindeki `{{ … }}` kısıtlı bir dilde yazılır (ADR-0008): `$node.<id>.output.<alan>`, `$input.items[0]`, `$execution.id`, literal'ler, `== != < <= > >=`, `and / or / not`, `len lower upper now`. `eval`, aritmetik, attribute erişimi yok. Tek bir `{{ }}` olan metin değerin tipini korur, karışık metinde değerler yazıya çevrilir; olmayan yol `null` döner |
 | Sürümler | Her geçerli kayıt değişmez bir `workflow_version` olur (`number`, `parent_version_id`, SHA-256 `checksum`); aynı tanım tekrar kaydedilirse yeni sürüm açılmaz. `base_version_id` eski kalmışsa **409** |
 | Silme | Soft delete; sürümler saklanır |
-| Bilinen eksikler | Expression'lar henüz değerlendirilmiyor (Gün 6); HTTP node iç ağ adreslerini engellemiyor (SSRF, Gün 21) ve item başına değil çalıştırma başına bir istek atıyor |
+| Bilinen eksikler | Expression'lar çalıştırma sırasında Gün 7'de orchestrator ile çözülecek; HTTP node iç ağ adreslerini engellemiyor (SSRF, Gün 21) ve item başına değil çalıştırma başına bir istek atıyor |
 
 ### Execution engine çekirdeği
 

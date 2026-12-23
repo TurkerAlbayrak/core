@@ -100,3 +100,16 @@ name = "nodes do not depend on workflows"
 type = "forbidden"
 source_modules = ["flowcore.modules.nodes"]
 forbidden_modules = ["flowcore.modules.workflows"]
+
+[[tool.importlinter.contracts]]
+# The expression language is pure: it reads the values it is given and nothing else.
+name = "expressions depend on no other module"
+type = "forbidden"
+source_modules = ["flowcore.modules.expressions"]
+forbidden_modules = [
+    "flowcore.modules.auth",
+    "flowcore.modules.executions",
+    "flowcore.modules.nodes",
+    "flowcore.modules.workflows",
+    "flowcore.modules.workspaces",
+]

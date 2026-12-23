@@ -25,6 +25,9 @@ Method = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]
 _NO_BODY: frozenset[str] = frozenset({"GET", "HEAD"})
 
 
+_TIMEOUT_MARGIN_SECONDS = 5
+
+
 class HttpRequestConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -37,7 +40,15 @@ class HttpRequestConfig(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict)
     query: dict[str, str | int | float | bool] = Field(default_factory=dict)
     body: Any = Field(default=None, description="Sent as JSON")
-    timeout_seconds: float = Field(default=30, gt=0, le=300)
+    timeout_seconds: float = Field(
+        default=30,
+        gt=0,
+        le=300,
+        description=(
+            "Request timeout. Without a node-level timeout_seconds the node may run 5 s "
+            "longer; a node-level value is a hard limit and wins if it is shorter."
+        ),
+    )
     fail_on_error_status: bool = Field(
         default=True, description="Fail the node on 4xx/5xx instead of returning the response"
     )
@@ -77,6 +88,8 @@ class HttpRequestNode(Node[HttpRequestConfig]):
     description = "Sends an HTTP request and outputs the status, headers and body."
     config_model = HttpRequestConfig
     output_model = HttpResponseItem
+    # For the default config; default_timeout() follows the configured timeout_seconds.
+    default_timeout_seconds = 30 + _TIMEOUT_MARGIN_SECONDS
 
     def __init__(
         self, config: HttpRequestConfig, *, transport: httpx2.AsyncBaseTransport | None = None
@@ -94,6 +107,11 @@ class HttpRequestNode(Node[HttpRequestConfig]):
                 )
             ]
         return []
+
+    def default_timeout(self) -> float:
+        # The client enforces timeout_seconds itself and fails with a clearer message;
+        # the node-level limit only backs it up.
+        return self.config.timeout_seconds + _TIMEOUT_MARGIN_SECONDS
 
     def classify_error(self, exc: Exception) -> ErrorKind:
         if isinstance(exc, httpx2.TimeoutException | httpx2.TransportError):

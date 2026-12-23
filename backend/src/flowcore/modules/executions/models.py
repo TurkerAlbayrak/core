@@ -134,7 +134,7 @@ class DeadLetter(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     __tablename__ = "dead_letters"
     __table_args__ = (
-        Index("ix_dead_letters_workspace_id_id", "workspace_id", "id"),
+        Index("ix_dead_letters_workspace_id_status_id", "workspace_id", "status", "id"),
         # One entry per attempt, however often its failure is recorded.
         UniqueConstraint("execution_id", "node_id", "attempt"),
     )

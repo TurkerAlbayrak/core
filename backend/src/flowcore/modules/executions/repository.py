@@ -116,6 +116,23 @@ async def get_dead_letter(
     return letter
 
 
+async def close_dead_letter(
+    session: AsyncSession, workspace_id: uuid.UUID, dead_letter_id: uuid.UUID, now: datetime
+) -> bool:
+    """Close an entry if it is still open; ``False`` if it was dealt with meanwhile."""
+    closed = await session.scalar(
+        update(DeadLetter)
+        .where(
+            DeadLetter.workspace_id == workspace_id,
+            DeadLetter.id == dead_letter_id,
+            DeadLetter.status == DeadLetterStatus.OPEN,
+        )
+        .values(status=DeadLetterStatus.CLOSED, resolved_at=now)
+        .returning(DeadLetter.id)
+    )
+    return closed is not None
+
+
 async def resolve_dead_letters(
     session: AsyncSession, execution_id: uuid.UUID, status: DeadLetterStatus, now: datetime
 ) -> None:

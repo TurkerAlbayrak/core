@@ -10,9 +10,11 @@ from sqlalchemy import select
 
 from flowcore.config import Environment, Settings
 from flowcore.core.deps import get_session
+from flowcore.core.errors import ConflictError
 from flowcore.core.security import create_access_token
 from flowcore.main import create_app
 from flowcore.models import DeadLetter, User, Workspace, WorkspaceRole
+from flowcore.modules.executions import repository, service
 from flowcore.modules.executions.dispatcher import InProcessDispatcher
 from flowcore.modules.executions.models import DeadLetterReason, DeadLetterStatus
 from flowcore.modules.executions.orchestrator import Orchestrator
@@ -30,6 +32,7 @@ from flowcore.modules.nodes.base import (
 )
 from flowcore.modules.nodes.builtin import BUILTIN_NODES
 from flowcore.modules.nodes.registry import NodeRegistry
+from flowcore.modules.workspaces.service import Access
 from tests.engine import Sessions, edge, load, node
 from tests.factories import make_execution, make_member, make_user, make_workflow, make_workspace
 
@@ -278,3 +281,64 @@ async def test_entries_of_another_workspace_are_not_found(
         response = await client.request(method, url, headers=headers_for(stranger))
         assert response.status_code == 404
         assert response.json()["error"]["code"] == "dead_letter.not_found"
+
+
+async def test_a_requeue_that_could_not_publish_can_be_repeated(
+    client: AsyncClient,
+    committing_sessions: Sessions,
+    dispatcher: InProcessDispatcher,
+    people_and_place: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace, owner, *_ = await people_and_place()
+    execution_id = await run_to_the_end(committing_sessions, dispatcher, workspace, definition())
+    [letter] = await dead_letters(committing_sessions, execution_id)
+    url = f"/api/v1/workspaces/{workspace.id}/dlq/{letter.id}/requeue"
+    OutageNode.down = False
+
+    async def unreachable(tasks: Any) -> None:
+        raise ConnectionError("redis is down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(dispatcher, "dispatch", unreachable)
+        with pytest.raises(ConnectionError):  # a 500 outside this test client
+            await client.post(url, headers=headers_for(owner))
+    [letter] = await dead_letters(committing_sessions, execution_id)
+    execution, _ = await load(committing_sessions, execution_id)
+    assert letter.status is DeadLetterStatus.REQUEUED  # no longer listed as open...
+    assert execution.status is ExecutionStatus.RUNNING  # ...while nothing runs
+
+    again = await client.post(url, headers=headers_for(owner))
+    assert again.status_code == 202, again.text
+    await dispatcher.drain()
+    execution, _ = await load(committing_sessions, execution_id)
+    assert execution.status is ExecutionStatus.SUCCEEDED
+
+    done = await client.post(url, headers=headers_for(owner))
+    assert done.status_code == 409
+    assert done.json()["error"]["code"] == "dead_letter.resolved"
+
+
+async def test_closing_loses_against_a_requeue_committed_meanwhile(
+    committing_sessions: Sessions,
+    dispatcher: InProcessDispatcher,
+    people_and_place: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace, owner, *_ = await people_and_place()
+    execution_id = await run_to_the_end(committing_sessions, dispatcher, workspace, definition())
+    [letter] = await dead_letters(committing_sessions, execution_id)
+    close = repository.close_dead_letter
+
+    async def close_too_late(*args: Any) -> bool:
+        await dispatcher.orchestrator.retry(execution_id)  # after the entry was read
+        return await close(*args)
+
+    monkeypatch.setattr(repository, "close_dead_letter", close_too_late)
+    async with committing_sessions() as session:
+        access = Access(workspace=workspace, role=WorkspaceRole.OWNER, user=owner)
+        with pytest.raises(ConflictError, match="already requeued"):
+            await service.close_dead_letter(session, access, letter.id)
+
+    [letter] = await dead_letters(committing_sessions, execution_id)
+    assert letter.status is DeadLetterStatus.REQUEUED

@@ -89,11 +89,14 @@ def upgrade() -> None:
         ),
     )
     op.create_index(
-        "ix_dead_letters_workspace_id_id", "dead_letters", ["workspace_id", "id"], unique=False
+        "ix_dead_letters_workspace_id_status_id",
+        "dead_letters",
+        ["workspace_id", "status", "id"],
+        unique=False,
     )
 
 
 def downgrade() -> None:
     """Downgrade schema."""
-    op.drop_index("ix_dead_letters_workspace_id_id", table_name="dead_letters")
+    op.drop_index("ix_dead_letters_workspace_id_status_id", table_name="dead_letters")
     op.drop_table("dead_letters")

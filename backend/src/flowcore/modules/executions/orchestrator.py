@@ -231,6 +231,31 @@ class Orchestrator:
             )
             return self._advance(execution, dag, latest)
 
+    async def stale_tasks(self, execution_id: uuid.UUID, before: datetime) -> list[Task]:
+        """The tasks of node runs queued since before ``before``, to publish them again.
+
+        Their ``scheduled_at`` moves to now, so they are not stale again at once.
+        """
+        async with self._sessions() as session, session.begin():
+            execution = await repository.lock_execution(session, execution_id)
+            if execution is None or execution.status is not ExecutionStatus.RUNNING:
+                return []
+            latest = await self._latest(session, execution.id)
+            stale = [
+                run
+                for run in latest.values()
+                if run.status is NodeRunStatus.QUEUED
+                and run.scheduled_at is not None
+                and run.scheduled_at < before
+            ]
+            if not stale:
+                return []
+            dag = await self._dag(session, execution)
+            now = _now()
+            for run in stale:
+                run.scheduled_at = now
+            return [_task(execution, dag, run.node_id, run.attempt) for run in stale]
+
     async def cancel(self, execution_id: uuid.UUID) -> bool:
         """Cancel an unfinished execution and every unfinished node run; ``False`` if finished."""
         async with self._sessions() as session, session.begin():

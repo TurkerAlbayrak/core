@@ -71,6 +71,8 @@ class Execution(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             ["workflow_versions.id", "workflow_versions.workflow_id"],
         ),
         CheckConstraint("priority BETWEEN 0 AND 9", name="priority_range"),
+        # The sweep for executions that were never started (sweep.py).
+        Index("ix_executions_pending", "created_at", postgresql_where=text("status = 'pending'")),
     )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"))
@@ -105,6 +107,8 @@ class NodeRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         # Also the idempotency key for results: a duplicate delivery finds the same row.
         UniqueConstraint("execution_id", "node_id", "attempt"),
         CheckConstraint("attempt > 0", name="attempt_positive"),
+        # The sweep for tasks that never reached the queue (sweep.py).
+        Index("ix_node_runs_queued", "scheduled_at", postgresql_where=text("status = 'queued'")),
     )
 
     execution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("executions.id", ondelete="CASCADE"))

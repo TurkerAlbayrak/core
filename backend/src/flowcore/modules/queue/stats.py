@@ -77,6 +77,18 @@ async def stream_stats(redis: Redis, stream: str) -> StreamStats:
     return StreamStats(stream=stream, length=length, groups=result)
 
 
+async def has_unread(redis: Redis, stream: str, group: str) -> bool:
+    """Whether the stream holds messages no consumer of the group has read yet."""
+    try:
+        groups: list[dict[str, Any]] = cast(Any, await redis.xinfo_groups(stream))
+    except ResponseError:  # the stream does not exist yet
+        return False
+    # Without its group (no consumer has started yet) every message is unread.
+    last = next((entry["last-delivered-id"] for entry in groups if entry["name"] == group), None)
+    start = "-" if last is None else f"({last}"
+    return bool(await redis.xrange(stream, start, "+", count=1))
+
+
 async def delayed_stats(redis: Redis, key: str) -> DelayedStats:
     now = await _now_ms(redis)
     size = int(await redis.zcard(key))

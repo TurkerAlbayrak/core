@@ -1,9 +1,10 @@
 """Database access for executions. Listing and lookup queries are scoped to a workspace."""
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from flowcore.core.pagination import CursorParams, Page, paginate
@@ -13,7 +14,7 @@ from flowcore.modules.executions.models import (
     Execution,
     NodeRun,
 )
-from flowcore.modules.executions.state import ExecutionStatus
+from flowcore.modules.executions.state import ExecutionStatus, NodeRunStatus
 
 
 async def lock_execution(session: AsyncSession, execution_id: uuid.UUID) -> Execution | None:
@@ -89,6 +90,38 @@ async def list_executions(
     if status is not None:
         statement = statement.where(Execution.status == status)
     return await paginate(session, statement, key=Execution.id, params=params)
+
+
+async def list_unstarted(
+    session: AsyncSession, before: datetime, *, limit: int
+) -> Sequence[uuid.UUID]:
+    """Executions of every workspace still pending although created before ``before``."""
+    statement = (
+        select(Execution.id)
+        .where(Execution.status == ExecutionStatus.PENDING, Execution.created_at < before)
+        .order_by(Execution.created_at)
+        .limit(limit)
+    )
+    return (await session.scalars(statement)).all()
+
+
+async def list_with_stale_tasks(
+    session: AsyncSession, before: datetime, *, limit: int
+) -> Sequence[uuid.UUID]:
+    """Running executions with a node run that should have left the queue before ``before``."""
+    statement = (
+        select(NodeRun.execution_id)
+        .join(Execution, Execution.id == NodeRun.execution_id)
+        .where(
+            NodeRun.status == NodeRunStatus.QUEUED,
+            NodeRun.scheduled_at < before,
+            Execution.status == ExecutionStatus.RUNNING,
+        )
+        .group_by(NodeRun.execution_id)
+        .order_by(func.min(NodeRun.scheduled_at))
+        .limit(limit)
+    )
+    return (await session.scalars(statement)).all()
 
 
 async def list_dead_letters(

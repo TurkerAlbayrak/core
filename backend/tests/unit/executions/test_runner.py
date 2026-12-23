@@ -2,6 +2,8 @@ import asyncio
 import uuid
 from typing import Any
 
+from pydantic import BaseModel
+
 from flowcore.modules.executions.data import NodeInput
 from flowcore.modules.executions.runner import execute_node
 from flowcore.modules.executions.tasks import StartedTask, Task
@@ -79,3 +81,37 @@ async def test_output_on_an_undeclared_port_fails() -> None:
 async def test_unexpected_exception_is_permanent_and_named() -> None:
     outcome = await execute_node(started(CrashingNode, {}, [{}]), TASK)
     assert outcome == outcome.failed(ErrorKind.PERMANENT, "RuntimeError")
+
+
+class PortsConfig(BaseModel):
+    ports: list[str]
+
+
+class DynamicPortsNode(Node[PortsConfig]):
+    """Puts each input port's items on the output port of the same name, if configured."""
+
+    type = "data.test_dynamic_ports"
+    category = NodeCategory.DATA
+    title = "Dynamic ports"
+    config_model = PortsConfig
+    input_ports = ("x", "y")
+    dynamic_outputs = True
+
+    def outputs(self) -> tuple[str, ...]:
+        return tuple(self.config.ports)
+
+    async def execute(self, ctx: NodeContext, items: list[Item]) -> NodeResult:
+        return NodeResult(outputs=dict(ctx.inputs))
+
+
+async def test_configured_output_ports_are_accepted() -> None:
+    node_input = NodeInput(items=[{"a": 1}], config={"ports": ["x", "y"]}, ports={"x": [{"a": 1}]})
+    outcome = await execute_node(StartedTask(DynamicPortsNode, node_input, None), TASK)
+    assert outcome.output == {"ports": {"x": [{"a": 1}]}, "metadata": {}}
+
+
+async def test_ports_missing_from_the_config_are_refused() -> None:
+    node_input = NodeInput(items=[], config={"ports": ["x"]}, ports={"x": [], "y": [{"a": 1}]})
+    outcome = await execute_node(StartedTask(DynamicPortsNode, node_input, None), TASK)
+    assert outcome.error_kind is ErrorKind.PERMANENT
+    assert "undeclared port(s): y" in outcome.error_message

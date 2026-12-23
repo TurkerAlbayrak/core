@@ -21,6 +21,8 @@ class Task:
     node_id: str
     attempt: int
     delay_seconds: float = 0
+    # Lets a dispatcher apply per-type limits before it loads anything for the task.
+    node_type: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

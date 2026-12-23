@@ -20,7 +20,7 @@ scheduler service takes this job over on day 11.
 import asyncio
 import contextlib
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from flowcore.core.logging import get_logger
 from flowcore.modules.executions import messages
@@ -85,6 +85,10 @@ class QueueDispatcher:
                 )
             else:
                 await self.queue.publish(self.streams.tasks, message)
+
+    async def retry(self, execution_id: uuid.UUID, nodes: Collection[str]) -> None:
+        """Give a failed execution new attempts and queue the ones that can run now."""
+        await self.dispatch(await self.orchestrator.retry(execution_id, nodes))
 
     async def cancel(self, execution_id: uuid.UUID) -> bool:
         """Cancel in the database; a worker's late result is then ignored."""

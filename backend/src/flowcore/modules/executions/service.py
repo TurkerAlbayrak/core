@@ -1,6 +1,7 @@
 """Starting, listing, inspecting and cancelling executions inside a workspace."""
 
 import uuid
+from collections.abc import Collection
 from typing import Any, Protocol
 
 from sqlalchemy.exc import IntegrityError
@@ -20,6 +21,8 @@ logger = get_logger(__name__)
 
 class Dispatcher(Protocol):
     async def submit(self, execution_id: uuid.UUID) -> None: ...
+
+    async def retry(self, execution_id: uuid.UUID, nodes: Collection[str]) -> None: ...
 
     async def cancel(self, execution_id: uuid.UUID) -> bool: ...
 
@@ -124,6 +127,20 @@ async def list_node_runs(
     if not runs:
         raise NotFoundError("Node has not run in this execution", code="node_run.not_found")
     return runs
+
+
+async def retry_execution(
+    session: AsyncSession,
+    access: Access,
+    execution_id: uuid.UUID,
+    nodes: Collection[str],
+    dispatcher: Dispatcher,
+) -> Execution:
+    """Run a failed execution again: its failed nodes, ``nodes`` and what follows them."""
+    execution = await get_execution(session, access, execution_id)
+    await dispatcher.retry(execution.id, nodes)
+    await session.refresh(execution)
+    return execution
 
 
 async def cancel_execution(

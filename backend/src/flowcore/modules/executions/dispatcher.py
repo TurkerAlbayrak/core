@@ -13,7 +13,7 @@ the connection then stays open with the lock held and the execution can never ad
 
 import asyncio
 import uuid
-from collections.abc import Coroutine, Sequence
+from collections.abc import Collection, Coroutine, Sequence
 from typing import Any
 
 from flowcore.core.logging import get_logger
@@ -45,6 +45,10 @@ class InProcessDispatcher:
     async def dispatch(self, tasks: Sequence[Task]) -> None:
         for task in tasks:
             self._spawn(task.execution_id, self._run(task))
+
+    async def retry(self, execution_id: uuid.UUID, nodes: Collection[str]) -> None:
+        """Give a failed execution new attempts and run them in the background."""
+        await self.dispatch(await self.orchestrator.retry(execution_id, nodes))
 
     async def cancel(self, execution_id: uuid.UUID) -> bool:
         """Cancel in the database first, then stop the nodes still running."""

@@ -259,6 +259,31 @@ async def test_a_retry_waiting_for_its_backoff_survives_a_restart(
     ]
 
 
+async def test_a_failed_execution_is_retried_through_the_queue(
+    committing_sessions: Sessions, dispatcher: QueueDispatcher, start_worker: StartWorker
+) -> None:
+    await start_worker("worker-a")
+    definition = {  # no retry policy: the first transient error fails the execution
+        "nodes": [node("start", "trigger.manual"), node("call", "data.test_flaky")],
+        "edges": [edge("start", "call")],
+    }
+    execution_id = await create_execution(committing_sessions, definition)
+    await dispatcher.submit(execution_id)
+    failed = await wait_until_finished(committing_sessions, execution_id)
+    assert failed.status is ExecutionStatus.FAILED
+
+    await dispatcher.retry(execution_id, [])
+    execution = await wait_until_finished(committing_sessions, execution_id)
+
+    assert execution.status is ExecutionStatus.SUCCEEDED, execution.error
+    _, runs = await load(committing_sessions, execution_id)
+    assert [(run.node_id, run.attempt, run.status) for run in runs] == [
+        ("start", 1, NodeRunStatus.SUCCEEDED),
+        ("call", 1, NodeRunStatus.FAILED),
+        ("call", 2, NodeRunStatus.SUCCEEDED),
+    ]
+
+
 async def test_a_task_delivered_twice_runs_once(
     committing_sessions: Sessions,
     orchestrator: Orchestrator,

@@ -115,3 +115,16 @@ def transition_node_run(
 ) -> None:
     """Move to ``target``, stamping ``started_at`` on first run and ``finished_at`` at the end."""
     _apply(run, target, NODE_RUN_TRANSITIONS, "node run", now)
+
+
+def reopen_execution(execution: _Stateful[ExecutionStatus]) -> None:
+    """Move a failed execution back to running, for a retry: the one way out of the end.
+
+    Kept apart from the transition table so that ``failed`` stays terminal everywhere
+    else: late results and cancels still treat a failed execution as finished. The
+    failed node runs stay as they are; the retry adds new attempts.
+    """
+    if execution.status is not ExecutionStatus.FAILED:
+        raise IllegalTransitionError("execution", execution.status, ExecutionStatus.RUNNING)
+    execution.status = ExecutionStatus.RUNNING
+    execution.finished_at = None

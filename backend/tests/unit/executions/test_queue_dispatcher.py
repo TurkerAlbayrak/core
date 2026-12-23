@@ -61,7 +61,7 @@ class StreamsInMemory:
         return len(due)
 
     async def pending(
-        self, stream: str, group: str, *, min_idle_ms: int, count: int
+        self, stream: str, group: str, *, min_idle_ms: int, count: int, after: str | None = None
     ) -> list[Pending]:
         return []
 

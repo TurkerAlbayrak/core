@@ -114,10 +114,15 @@ class RedisStreamsQueue:
         await self._redis.xack(stream, group, delivery_id)
 
     async def pending(
-        self, stream: str, group: str, *, min_idle_ms: int, count: int
+        self, stream: str, group: str, *, min_idle_ms: int, count: int, after: str | None = None
     ) -> list[Pending]:
         rows: list[dict[str, Any]] = await self._redis.xpending_range(
-            stream, group, min="-", max="+", count=count, idle=min_idle_ms
+            stream,
+            group,
+            min="-" if after is None else f"({after}",
+            max="+",
+            count=count,
+            idle=min_idle_ms,
         )
         return [
             Pending(

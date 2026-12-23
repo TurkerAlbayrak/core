@@ -67,9 +67,12 @@ class MemoryQueue:
         self.acked.append(delivery_id)
 
     async def pending(
-        self, stream: str, group: str, *, min_idle_ms: int, count: int
+        self, stream: str, group: str, *, min_idle_ms: int, count: int, after: str | None = None
     ) -> list[Pending]:
-        return self.pending_entries.get(stream, [])[:count]
+        entries = self.pending_entries.get(stream, [])
+        if after is not None:
+            entries = [entry for entry in entries if int(entry.id) > int(after)]
+        return entries[:count]
 
     async def claim(
         self,
@@ -332,6 +335,29 @@ async def test_recovery_claims_messages_of_stopped_consumers_and_its_own_leftove
     assert queue.claims == [("s", ["1", "3"])]
     assert sorted(seen) == [("1", 2), ("3", 3)]
     assert sorted(queue.acked) == ["1", "3"]
+
+
+async def test_recovery_looks_past_messages_of_running_consumers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(consumer_module, "_PENDING_PAGE", 3)
+    queue = MemoryQueue()
+    queue.pending_entries["s"] = [
+        *(Pending(str(n), "alive", idle_ms=60_000, deliveries=1) for n in range(7)),
+        Pending("7", "dead", idle_ms=60_000, deliveries=1),
+    ]
+
+    async def alive(consumers: Collection[str]) -> set[str]:
+        return {"alive"} & set(consumers)
+
+    done = asyncio.Event()
+
+    async def handler(delivery: Delivery) -> None:
+        done.set()
+
+    await run_until(make(queue, handler, recovery=Recovery(alive, interval_seconds=60)), done)
+
+    assert queue.acked == ["7"]
 
 
 async def test_recovery_leaves_messages_this_consumer_is_handling() -> None:

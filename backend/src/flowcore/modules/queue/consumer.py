@@ -27,8 +27,7 @@ type Handler = Callable[[Delivery], Awaitable[None]]
 # How long to wait before reading again after the queue itself failed (e.g. Redis down).
 RETRY_DELAY_SECONDS = 1.0
 FAIR_EVERY = 10
-# How many pending messages one recovery pass looks at per stream.
-_PENDING_SCAN = 100
+_PENDING_PAGE = 100  # pending messages recovery reads at a time
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,16 +149,7 @@ class Consumer:
             wanted = free - len(claimed)
             if wanted <= 0:
                 break
-            pending = await self.queue.pending(
-                stream, self.group, min_idle_ms=recovery.min_idle_ms, count=_PENDING_SCAN
-            )
-            others = {entry.consumer for entry in pending} - {self.name}
-            alive = await recovery.alive(others) if others else set()
-            abandoned = [
-                entry
-                for entry in pending
-                if not self._is_mine_and_running(stream, entry) and entry.consumer not in alive
-            ][:wanted]
+            abandoned = await self._abandoned(stream, recovery, wanted)
             taken = await self.queue.claim(
                 stream, self.group, self.name, abandoned, min_idle_ms=recovery.min_idle_ms
             )
@@ -173,6 +163,34 @@ class Consumer:
                 )
             claimed.extend(taken)
         return claimed
+
+    async def _abandoned(self, stream: str, recovery: Recovery, wanted: int) -> list[Pending]:
+        """Up to ``wanted`` pending messages nobody is handling any more.
+
+        Reads every page if it has to: the oldest messages may all belong to long tasks
+        of running consumers, with those of a dead one behind them.
+        """
+        found: list[Pending] = []
+        after: str | None = None
+        while len(found) < wanted:
+            page = await self.queue.pending(
+                stream,
+                self.group,
+                min_idle_ms=recovery.min_idle_ms,
+                count=_PENDING_PAGE,
+                after=after,
+            )
+            others = {entry.consumer for entry in page} - {self.name}
+            alive = await recovery.alive(others) if others else set()
+            found += [
+                entry
+                for entry in page
+                if not self._is_mine_and_running(stream, entry) and entry.consumer not in alive
+            ]
+            if len(page) < _PENDING_PAGE:
+                break
+            after = page[-1].id
+        return found[:wanted]
 
     def _is_mine_and_running(self, stream: str, entry: Pending) -> bool:
         return entry.consumer == self.name and (stream, entry.id) in self._handling

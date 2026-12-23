@@ -62,7 +62,7 @@ class WorkerRegistry:
             await pipe.execute()
 
     async def remove(self, worker_id: str) -> None:
-        """Unregister on a clean shutdown; its messages are acked, nothing to take over."""
+        """Unregister on a clean shutdown; messages it left pending are free to take over."""
         async with self._redis.pipeline(transaction=True) as pipe:
             pipe.delete(self._key(worker_id))
             pipe.zrem(self._members, worker_id)

@@ -163,6 +163,10 @@ class Worker:
             return
         outcome: TaskOutcome | None
         if delivery.deliveries > MAX_DELIVERIES:
+            # The workers may have died before they began, and only the outcome of a
+            # running node run is recorded.
+            if await self.orchestrator.begin(task, worker_id=self.worker_id, takeover=True) is None:
+                return
             logger.error("task_given_up", node_id=task.node_id, deliveries=delivery.deliveries)
             outcome = TaskOutcome.failed(
                 ErrorKind.TRANSIENT,

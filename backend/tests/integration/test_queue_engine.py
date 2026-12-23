@@ -460,7 +460,9 @@ async def test_a_task_of_a_killed_worker_is_taken_over_and_the_execution_finishe
     assert await registry.alive(["worker-a", "worker-b"]) == {"worker-b"}
 
 
+@pytest.mark.parametrize("begun", [True, False])
 async def test_a_task_whose_workers_keep_dying_fails_as_transient(
+    begun: bool,
     committing_sessions: Sessions,
     orchestrator: Orchestrator,
     dispatcher: QueueDispatcher,
@@ -480,7 +482,8 @@ async def test_a_task_whose_workers_keep_dying_fails_as_transient(
     started = await orchestrator.begin(trigger, worker_id="test")
     assert started is not None
     [work] = await orchestrator.complete(trigger, await execute_node(started, trigger))
-    assert await orchestrator.begin(work, worker_id="dead") is not None
+    if begun:  # else they died before marking the node run as running
+        assert await orchestrator.begin(work, worker_id="dead") is not None
     # The message as it looks after earlier workers died with it MAX_DELIVERIES times.
     queue = RedisStreamsQueue(redis)
     await queue.ensure_group(streams.tasks, WORKERS)

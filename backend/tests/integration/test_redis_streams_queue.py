@@ -242,3 +242,18 @@ async def test_claim_drops_messages_trimmed_from_the_stream(
 
     assert await queue.claim(stream, "workers", "w2", pending, min_idle_ms=0) == []
     assert await redis.xlen(stream) == 0
+
+
+async def test_pending_messages_are_read_page_by_page(
+    queue: RedisStreamsQueue, key_prefix: str
+) -> None:
+    stream = f"{key_prefix}:tasks"
+    await queue.ensure_group(stream, "workers")
+    ids = [await queue.publish(stream, {"n": str(n)}) for n in range(5)]
+    await queue.consume(stream, "workers", "w1", count=5, block_ms=100)
+
+    first = await queue.pending(stream, "workers", min_idle_ms=0, count=3)
+    rest = await queue.pending(stream, "workers", min_idle_ms=0, count=3, after=first[-1].id)
+
+    assert [entry.id for entry in first] == ids[:3]
+    assert [entry.id for entry in rest] == ids[3:]

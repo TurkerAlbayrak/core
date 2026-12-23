@@ -62,9 +62,12 @@ class TaskQueue(Protocol):
         ...
 
     async def pending(
-        self, stream: str, group: str, *, min_idle_ms: int, count: int
+        self, stream: str, group: str, *, min_idle_ms: int, count: int, after: str | None = None
     ) -> list[Pending]:
-        """Up to ``count`` unacked messages of the group, oldest first, idle ``min_idle_ms``+."""
+        """Up to ``count`` unacked messages of the group, oldest first, idle ``min_idle_ms``+.
+
+        ``after`` is the id of the last message of the previous page.
+        """
         ...
 
     async def claim(

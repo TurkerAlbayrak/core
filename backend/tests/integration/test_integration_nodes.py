@@ -1,6 +1,7 @@
 """PostgreSQL, Redis and SMTP nodes against real servers on this machine."""
 
 import asyncio
+import contextlib
 import ipaddress
 import uuid
 from collections.abc import AsyncIterator
@@ -10,7 +11,7 @@ import pytest
 from sqlalchemy import make_url
 
 from flowcore.config import Environment, Settings
-from flowcore.modules.nodes.base import ErrorKind, Item, NodeContext, NodeError
+from flowcore.modules.nodes.base import ErrorKind, Item, NodeContext, NodeError, NodeTimeoutError
 from flowcore.modules.nodes.builtin.integration.egress import EgressPolicy
 from flowcore.modules.nodes.builtin.integration.postgres import PostgresConfig, PostgresNode
 from flowcore.modules.nodes.builtin.integration.redis_node import RedisConfig, RedisNode
@@ -206,11 +207,23 @@ class FakeSmtpServer:
 
     def __init__(self) -> None:
         self.envelopes: list[tuple[str, list[str], bytes]] = []
+        self.sessions = 0
+        self.command_delay = 0.0  # before the reply to every command
+        self.accept_delay = 0.0  # between receiving a message and confirming it
+        self.drop_message = False  # hang up instead of confirming it
+        self.quit_reply = b"221 bye\r\n"
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        with contextlib.suppress(ConnectionError):
+            await self._session(reader, writer)
+        writer.close()
+
+    async def _session(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self.sessions += 1
         writer.write(b"220 fake ESMTP\r\n")
         sender, recipients = "", []
         while line := await reader.readline():
+            await asyncio.sleep(self.command_delay)
             command = line.decode().strip()
             verb = command.upper()
             if verb.startswith(("EHLO", "HELO")):
@@ -230,17 +243,21 @@ class FakeSmtpServer:
                 await writer.drain()
                 data = b""
                 while (chunk := await reader.readline()) != b".\r\n":
+                    if not chunk:
+                        return
                     data += chunk
                 self.envelopes.append((sender, recipients, data))
+                await asyncio.sleep(self.accept_delay)
+                if self.drop_message:
+                    return
                 writer.write(b"250 queued\r\n")
             elif verb == "QUIT":
-                writer.write(b"221 bye\r\n")
+                writer.write(self.quit_reply)
                 await writer.drain()
                 break
             else:
                 writer.write(b"502 not implemented\r\n")
             await writer.drain()
-        writer.close()
 
 
 @pytest.fixture
@@ -274,3 +291,66 @@ async def test_smtp_sends_a_message(smtp: tuple[FakeSmtpServer, int]) -> None:
     assert (sender, recipients) == ("flows@example.com", ["ada@example.com"])
     assert b"Subject: Report ready" in data
     assert b"text/html" in data
+
+
+def smtp_node(port: int, **config: Any) -> SmtpEmailNode:
+    raw = {
+        "host": "127.0.0.1",
+        "port": port,
+        "security": "none",
+        "from_address": "flows@example.com",
+        "to": ["ada@example.com"],
+        "subject": "Report ready",
+        **config,
+    }
+    return SmtpEmailNode(SmtpEmailConfig.model_validate(raw), policy=LOCAL)
+
+
+async def test_smtp_attempt_that_timed_out_does_not_send_later(
+    smtp: tuple[FakeSmtpServer, int],
+) -> None:
+    fake, port = smtp
+    fake.command_delay = 0.15  # EHLO, MAIL, RCPT and DATA: 0.6 s before the message
+    node = smtp_node(port, timeout_seconds=10)
+
+    with pytest.raises(NodeTimeoutError) as caught:
+        await node.run(CTX, [{}], timeout_seconds=0.3)
+    assert node.classify_error(caught.value) is ErrorKind.TRANSIENT  # safe to retry
+    await asyncio.sleep(0.8)  # the first attempt would have sent it by now
+    assert fake.envelopes == []
+
+    fake.command_delay = 0
+    await node.run(CTX, [{}])
+    assert len(fake.envelopes) == 1
+
+
+async def test_smtp_timeout_covers_the_whole_session(smtp: tuple[FakeSmtpServer, int]) -> None:
+    fake, port = smtp
+    fake.command_delay = 0.15  # each reply arrives well within the timeout
+    with pytest.raises(NodeTimeoutError):
+        await smtp_node(port, timeout_seconds=0.3).run(CTX, [{}])
+    await asyncio.sleep(0.8)
+    assert fake.envelopes == []
+
+
+@pytest.mark.parametrize("fault", ["slow", "hangs up"])
+async def test_smtp_does_not_retry_once_the_message_may_have_been_sent(
+    smtp: tuple[FakeSmtpServer, int], fault: str
+) -> None:
+    fake, port = smtp
+    fake.accept_delay = 1 if fault == "slow" else 0
+    fake.drop_message = fault == "hangs up"
+    node = smtp_node(port)
+    with pytest.raises(NodeError, match="may have been sent") as caught:
+        await node.run(CTX, [{}], timeout_seconds=0.4)
+    assert node.classify_error(caught.value) is ErrorKind.PERMANENT
+    assert len(fake.envelopes) == 1
+
+
+async def test_smtp_error_after_the_message_was_accepted_is_ignored(
+    smtp: tuple[FakeSmtpServer, int],
+) -> None:
+    fake, port = smtp
+    fake.quit_reply = b"421 too busy to say goodbye\r\n"
+    (item,) = (await smtp_node(port).run(CTX, [{}])).outputs["main"]
+    assert item["sent"] is True

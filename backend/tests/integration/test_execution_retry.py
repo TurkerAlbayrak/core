@@ -6,15 +6,20 @@ from collections.abc import Collection
 from typing import ClassVar
 
 import pytest
+from redis.asyncio import Redis
 
 from flowcore.core.errors import ConflictError, UnprocessableError
 from flowcore.models import NodeRun
+from flowcore.modules.executions import messages
+from flowcore.modules.executions.messages import Streams
 from flowcore.modules.executions.orchestrator import Orchestrator
+from flowcore.modules.executions.queue_dispatcher import QueueDispatcher
 from flowcore.modules.executions.runner import execute_node
 from flowcore.modules.executions.state import ExecutionStatus, NodeRunStatus
-from flowcore.modules.executions.tasks import Task
+from flowcore.modules.executions.tasks import Task, TaskOutcome
 from flowcore.modules.nodes.base import (
     EmptyConfig,
+    ErrorKind,
     Item,
     Node,
     NodeCategory,
@@ -24,6 +29,8 @@ from flowcore.modules.nodes.base import (
 )
 from flowcore.modules.nodes.builtin import BUILTIN_NODES
 from flowcore.modules.nodes.registry import NodeRegistry
+from flowcore.modules.queue.base import Message
+from flowcore.modules.queue.redis_streams import RedisStreamsQueue
 from tests.engine import Sessions, create_execution, edge, load, node, statuses
 
 pytestmark = pytest.mark.integration
@@ -158,6 +165,74 @@ async def test_only_a_failed_execution_can_be_retried(
     assert caught.value.code == "execution.not_retryable"
     with pytest.raises(ConflictError):
         await orchestrator.retry(uuid.uuid4())
+
+
+class UnreliableQueue(RedisStreamsQueue):
+    """Refuses to publish while ``down``, like a Redis that cannot be reached."""
+
+    down = False
+
+    async def publish(self, stream: str, message: Message) -> str:
+        if self.down:
+            raise ConnectionError("redis is down")
+        return await super().publish(stream, message)
+
+
+async def test_retrying_again_publishes_what_the_first_retry_could_not(
+    committing_sessions: Sessions, orchestrator: Orchestrator, redis: Redis, key_prefix: str
+) -> None:
+    execution_id = await failed_execution(committing_sessions, orchestrator)
+    SwitchableNode.broken = False
+    queue = UnreliableQueue(redis)
+    streams = Streams(key_prefix)
+    dispatcher = QueueDispatcher(orchestrator, queue, name="api", streams=streams)
+
+    queue.down = True
+    with pytest.raises(ConnectionError):
+        await dispatcher.retry(execution_id, [])
+    execution, runs = await load(committing_sessions, execution_id)
+    assert execution.status is ExecutionStatus.RUNNING  # committed, but no worker knows
+    assert statuses(runs)["call"] is NodeRunStatus.QUEUED
+
+    queue.down = False
+    await dispatcher.retry(execution_id, [])
+    await dispatcher.retry(execution_id, [])  # a duplicate does no harm
+
+    await queue.ensure_group(streams.tasks, "test")
+    deliveries = await queue.consume(streams.tasks, "test", "w", count=10, block_ms=100)
+    tasks = [messages.read_task(delivery.message) for delivery in deliveries]
+    assert [(task.node_id, task.attempt) for task in tasks] == [("call", 2)] * 2
+    await drive(orchestrator, tasks)
+    execution, runs = await load(committing_sessions, execution_id)
+    assert execution.status is ExecutionStatus.SUCCEEDED, execution.error
+    assert attempts(runs)["call"] == [(1, NodeRunStatus.FAILED), (2, NodeRunStatus.SUCCEEDED)]
+
+
+async def test_resending_a_task_keeps_its_backoff(
+    committing_sessions: Sessions, orchestrator: Orchestrator
+) -> None:
+    policy = {"max_attempts": 2, "backoff": "fixed", "delay_seconds": 60}
+    definition = {
+        "nodes": [
+            node("start", "trigger.manual"),
+            node("call", "data.transform", {"set": {"a": 1}}, retry=policy),
+        ],
+        "edges": [edge("start", "call")],
+    }
+    execution_id = await create_execution(committing_sessions, definition)
+    [start] = await orchestrator.start(execution_id)
+    started = await orchestrator.begin(start, worker_id="w")
+    assert started is not None
+    [call] = await orchestrator.complete(start, await execute_node(started, start))
+    await orchestrator.begin(call, worker_id="w")
+    unavailable = TaskOutcome.failed(ErrorKind.TRANSIENT, "unavailable")
+    [scheduled] = await orchestrator.complete(call, unavailable)
+    assert scheduled.delay_seconds > 20  # 60 s with jitter
+
+    [again] = await orchestrator.retry(execution_id)
+
+    assert (again.node_id, again.attempt) == ("call", 2)
+    assert scheduled.delay_seconds - 10 < again.delay_seconds <= scheduled.delay_seconds
 
 
 async def test_unknown_nodes_are_rejected_before_anything_changes(

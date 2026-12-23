@@ -9,7 +9,7 @@ so outcomes may arrive in any order, late (after a cancel) or twice.
 
 import uuid
 from collections.abc import Collection, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -124,9 +124,9 @@ class Orchestrator:
                     input=run.input,  # same ancestors, so the same resolved input
                 )
                 transition_node_run(retry, NodeRunStatus.QUEUED, now=now)
-                retry.scheduled_at = now
-                session.add(retry)
                 delay = planner.retry_delay(policy, run.attempt)
+                retry.scheduled_at = now + timedelta(seconds=delay)
+                session.add(retry)
                 logger.info("node_retry_scheduled", node_id=run.node_id, attempt=retry.attempt)
                 node_type = dag.nodes[run.node_id].spec.type
                 return [Task(execution.id, run.node_id, retry.attempt, delay, node_type)]
@@ -145,9 +145,20 @@ class Orchestrator:
 
         A retry policy's ``max_attempts`` counts every attempt of a node, so a node that
         used up its automatic retries gets one attempt per manual retry.
+
+        If publishing the returned tasks fails, the execution is already running again
+        with node runs nobody was told about. Retrying it once more returns the tasks of
+        its queued node runs, to publish them again; :meth:`begin` ignores a duplicate.
         """
         async with self._sessions() as session, session.begin():
             execution = await repository.lock_execution(session, execution_id)
+            if execution is not None and execution.status is ExecutionStatus.RUNNING:
+                queued = await self._queued_tasks(session, execution)
+                if queued:
+                    logger.info(
+                        "execution_tasks_resent", execution_id=str(execution.id), count=len(queued)
+                    )
+                    return queued
             if execution is None or execution.status is not ExecutionStatus.FAILED:
                 raise ConflictError(
                     "Only a failed execution can be retried", code="execution.not_retryable"
@@ -179,7 +190,9 @@ class Orchestrator:
                 latest[node_id] = run
             reopen_execution(execution)
             execution.error = None
-            logger.info("execution_retried", execution_id=str(execution.id), nodes=sorted(nodes))
+            logger.info(
+                "execution_retried", execution_id=str(execution.id), nodes=sorted(set(nodes))
+            )
             return self._advance(execution, dag, latest)
 
     async def cancel(self, execution_id: uuid.UUID) -> bool:
@@ -237,6 +250,25 @@ class Orchestrator:
         if version is None:  # pragma: no cover - guaranteed by the foreign key
             raise LookupError(f"Version {execution.workflow_version_id} not found")
         return self._dags.get(version.checksum, version.definition)
+
+    async def _queued_tasks(self, session: AsyncSession, execution: Execution) -> list[Task]:
+        """The tasks of every queued node run; one waiting for its backoff keeps the rest of it."""
+        latest = await self._latest(session, execution.id)
+        queued = [run for run in latest.values() if run.status is NodeRunStatus.QUEUED]
+        if not queued:
+            return []
+        dag = await self._dag(session, execution)
+        now = _now()
+        return [
+            Task(
+                execution.id,
+                run.node_id,
+                run.attempt,
+                max(0.0, (run.scheduled_at - now).total_seconds()) if run.scheduled_at else 0,
+                dag.nodes[run.node_id].spec.type,
+            )
+            for run in queued
+        ]
 
     @staticmethod
     async def _latest(session: AsyncSession, execution_id: uuid.UUID) -> dict[str, NodeRun]:

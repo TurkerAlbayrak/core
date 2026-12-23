@@ -87,6 +87,8 @@ def test_ensure_items_accepts_json_objects() -> None:
         ([1, 2], "must be a list of JSON objects"),
         ([{"when": object()}], "is not valid JSON"),
         ([{"x": math.nan}], "is not valid JSON"),
+        ([{"body": "PK\x00"}], "contains a NUL character"),
+        ([{"a": [{"b\x00": 1}]}], "contains a NUL character"),
     ],
 )
 def test_ensure_items_rejects(value: Any, message: str) -> None:
@@ -111,6 +113,8 @@ def test_result_must_use_declared_ports_and_json_metadata() -> None:
         dump_result(NodeResult(outputs={"main": [], "extra": []}), ("main",))
     with pytest.raises(NodeError, match="metadata is not valid JSON"):
         dump_result(NodeResult(outputs={"main": []}, metadata={"x": {1, 2}}), ("main",))
+    with pytest.raises(NodeError, match="metadata contains a NUL character"):
+        dump_result(NodeResult(outputs={"main": []}, metadata={"x": "\x00"}), ("main",))
 
 
 def test_primary_items_and_active_ports() -> None:

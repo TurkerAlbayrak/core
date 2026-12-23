@@ -129,7 +129,7 @@ async def handle(event):                       # execution.start | node.result |
 
 - **Tek yazar ilkesi:** execution satır kilidi sayesinde aynı execution'ı aynı anda yalnızca bir orchestrator ilerletir; farklı execution'lar paralel işlenir.
 - **Olay sırasızlığı:** sonuçlar herhangi bir sırada gelebilir; algoritma yalnızca DB'deki güncel duruma bakar, olay sırasına bağımlı değildir.
-- **Kuyruğa yazma:** doğrudan `XADD` yapılmaz; `outbox` satırı aynı transaction'da yazılır, relay commit sonrası yayınlar ([ADR-0007](adr/0007-transactional-outbox.md)).
+- **Kuyruğa yazma:** mesaj transaction içinde değil, commit sonrası yayınlanır; `queued` satırı outbox görevi görür, yukarıdaki `outbox.add` bunu ifade eder ([ADR-0012](adr/0012-node-runs-as-outbox.md)).
 
 ### Backoff
 
@@ -181,7 +181,7 @@ InProcessDispatcher   # Gün 7: asyncio.TaskGroup içinde çalıştırır, sonuc
 QueueDispatcher       # Gün 9: Redis Streams (fc:control, fc:tasks:*, fc:results)
 ```
 
-Ayrı bir outbox tablosu yoktur: orchestrator görevi kuyruğa almadan önce node run'ı `queued` olarak commit eder, mesajı ancak görevler yayımlandıktan sonra ack'ler. Commit ile yayımlama arasında süreç ölürse `queued` kalan node run'lar outbox görevi görür; kurtarma taraması (Gün 11) bunları yeniden kuyruğa alır.
+Ayrı bir outbox tablosu yoktur: orchestrator görevi kuyruğa almadan önce node run'ı `queued` olarak commit eder, mesajı ancak görevler yayımlandıktan sonra ack'ler. Commit ile yayımlama arasında süreç ölürse `queued` kalan node run'lar outbox görevi görür; scheduler'ın taraması bunları yeniden kuyruğa alır ([ADR-0012](adr/0012-node-runs-as-outbox.md)).
 
 Engine testleri `InProcessDispatcher` ile hızlı, deterministik çalışır; aynı senaryolar integration testlerinde `QueueDispatcher` ile tekrar koşulur.
 

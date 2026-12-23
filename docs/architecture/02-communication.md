@@ -12,7 +12,7 @@
 | Gerçek zaman | WebSocket | api → UI | Execution/node durum değişimi | Best-effort |
 | Kalıcı durum | PostgreSQL | hepsi | Tek doğruluk kaynağı | ACID |
 
-**Kural:** Redis yalnızca *taşıma*dır; doğruluk kaynağı PostgreSQL'dir. Redis tamamen silinse bile bekleyen işler `node_runs` + `outbox` tablolarından yeniden üretilebilir.
+**Kural:** Redis yalnızca *taşıma*dır; doğruluk kaynağı PostgreSQL'dir. Redis tamamen silinse bile bekleyen işler `executions` ve `node_runs` tablolarından yeniden üretilebilir ([ADR-0012](adr/0012-node-runs-as-outbox.md)).
 
 ## Mesaj formatları
 

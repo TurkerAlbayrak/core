@@ -405,12 +405,12 @@ $env:FLOWCORE_EXECUTION_MODE = "queue"; uv run python -m flowcore.worker
 | Kapanış | SIGTERM/SIGINT: yeni görev alınmaz ve başlatılmaz (node tipi slotu bekleyenler pending kalır), çalışan node'lara `FLOWCORE_WORKER_SHUTDOWN_GRACE_SECONDS` (30 sn) verilir, sonra yalnızca node kodu kesilir; transaction'lar yarıda bırakılmaz. Compose `stop_grace_period: 40s` |
 | İptal | DB'de hemen iptal edilir; worker'da hâlâ çalışan node durdurulmaz, bitince sonucu yok sayılır (yan etkisi, örneğin HTTP isteği, gerçekleşir). Worker'a iptal sinyali (`fc:cancel:{execution_id}`) henüz yok |
 | Gecikmeli kuyruk | Retry backoff'u süreçte değil Redis'te bekler: `fc:delayed` sorted set, skor = Redis saatine göre bitiş zamanı (ms). Scheduler servisi 500 ms'de bir zamanı gelenleri tek Lua betiğiyle (`ZRANGEBYSCORE` + `ZREM` + `XADD`) hedef stream'e taşır; aynı mesaj iki kez yayımlanamaz, API yeniden başlasa da bekleyen retry kaybolmaz |
-| Scheduler | `python -m flowcore.scheduler` (compose: `scheduler`). Lider kilidi `fc:lock:scheduler` (`SET NX PX 10000`, 3 sn'de bir, uzun süren iş sırasında da, yalnızca sahibi Lua ile yeniler); işleri yalnızca lider çalıştırır, `--scale scheduler=2` ile yedek lider ölünce ≤ 10 sn'de devralır, kapanışta kilidi hemen bırakır. İşler: gecikmeli kuyruk (500 ms), cron schedule'ları (1 sn) |
+| Scheduler | `python -m flowcore.scheduler` (compose: `scheduler`). Lider kilidi `fc:lock:scheduler` (`SET NX PX 10000`, 3 sn'de bir, uzun süren iş sırasında da, yalnızca sahibi Lua ile yeniler); işleri yalnızca lider çalıştırır, `--scale scheduler=2` ile yedek lider ölünce ≤ 10 sn'de devralır, kapanışta kilidi hemen bırakır. İşler: gecikmeli kuyruk (500 ms), cron schedule'ları (1 sn), yayımlanmamış iş taraması (30 sn) |
 | Öncelik | Görev üç şeritten birine gider: önceliği 5+ olan execution'ın görevleri `fc:tasks:high`, `long_running` node tipleri `fc:tasks:long`, geri kalanı `fc:tasks:default`. Varsayılan havuz önce `high`'ı, boşsa `default`'u okur ve yalnızca sonuncusunda bekler; her 10 okumadan biri `default`'tan başlar (açlık olmaz). `FLOWCORE_WORKER_POOL=long` ile başlayan worker (`workers-long` grubu, compose'da `worker-long`) yalnızca `long`'u okur |
 | Heartbeat | Her worker ve API süreci 5 sn'de bir `fc:worker:{id}` hash'ine (TTL 15 sn) rol, havuz, kapasite, `in_flight`, CPU ve bellek yazar; son vuruş `fc:workers` sorted set'inde tutulur. Kapanışta kaydını siler. Hash'i süresi dolan süreç `offline` sayılır, bir gün sonra listeden düşer |
 | Kurtarma | Okuyucular 5 sn'de bir grubun 15 sn'den uzun süredir ack'lenmemiş mesajlarına bakar (`XPENDING`) ve yalnızca sahibi canlı olmayanları (ya da kendi adına kalıp şu an işlemediklerini) `XCLAIM` ile alır. `XAUTOCLAIM` kullanılmaz: uzun süren bir node'un mesajını canlı worker'dan çalardı. Devralınan görevin node run'ı hâlâ `running` ise aynı attempt yeni worker'da baştan çalışır (aynı `idempotency_key`); 3 teslimattan sonra çalıştırılmaz, `transient` hata olarak kaydedilir (retry politikası ve DLQ devreye girer). Orchestrator mesajları da aynı şekilde başka API sürecine geçer |
 | İzleme | `GET /api/v1/system/workers` (süreçler, durum, kapasite, CPU/RAM) ve `GET /api/v1/system/queues` (stream uzunluğu, grup başına pending, okunmamış ve en eski bekleme süresi, gecikmeli set). Yalnızca `users.is_platform_admin` (API'den verilmez: `UPDATE users SET is_platform_admin = true WHERE email = '…'`) |
-| Bilinen eksikler | Commit ile yayımlama arasında API süreci ölürse node run `queued` kalır (yayımlanmamış görev taraması Gün 12) |
+| Yayımlanmamış iş | Commit ile yayımlama arasında süreç ölürse execution `pending`, node run `queued` kalır. Scheduler 30 sn'de bir, 60 sn'den uzun süredir böyle duranları yeniden yayımlar; hedef stream'de okunmamış mesaj varken yayımlamaz, böylece birikmiş kuyruğu büyütmez ([ADR-0012](docs/architecture/adr/0012-node-runs-as-outbox.md)) |
 
 ### Trigger'lar
 
@@ -446,7 +446,7 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:8000$path" -Body $body -Co
 | 5 | Advanced Features: Time Travel, HITL, Version Control, Simulation, Resource-aware |
 | 6 | Production Readiness: güvenlik, monitoring, performans, dokümantasyon |
 
-Günlük plan: [docs/ROADMAP.md](docs/ROADMAP.md)
+Günlük plan: [docs/ROADMAP.md](docs/ROADMAP.md) · Ara değerlendirme: [docs/INTERIM_REVIEW.md](docs/INTERIM_REVIEW.md) · Bilinen eksikler: [docs/KNOWN_GAPS.md](docs/KNOWN_GAPS.md)
 
 ---
 

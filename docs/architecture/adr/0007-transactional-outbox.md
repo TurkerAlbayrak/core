@@ -1,6 +1,6 @@
 # ADR-0007: Kuyruğa yazımda transactional outbox
 
-- **Durum:** Kabul edildi
+- **Durum:** Superseded: [ADR-0012](0012-node-runs-as-outbox.md)
 - **Tarih:** 2026-12-08
 
 ## Bağlam

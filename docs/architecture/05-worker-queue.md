@@ -115,7 +115,7 @@ flowchart LR
   - `fc:delayed` taşıma (her 500 ms)
   - Cron (her 1 sn): `enabled AND next_run_at <= now()` satırları `FOR UPDATE SKIP LOCKED` ile alınır → aktif workflow ise execution oluştur (idempotency_key = `schedule:{id}:{planlanan_zaman}`) → `next_run_at` = şimdiden sonraki ilk zaman (kaçan çalıştırmalar tekrar oynatılmaz) → commit sonrası `fc:control`'e `execution.start`
   - Onay süre aşımı: `approvals.status = pending AND expires_at <= now()`
-  - Outbox emniyet taraması: 30 sn'den eski yayınlanmamış satırlar
+  - Yayımlanmamış iş taraması (her 30 sn): 60 sn'den uzun süredir `pending` execution'lar ve `queued` node run'lar yeniden yayımlanır; hedef stream'de okunmamış mesaj varken yayımlanmaz ([ADR-0012](adr/0012-node-runs-as-outbox.md))
 
 ## Ölçekleme
 

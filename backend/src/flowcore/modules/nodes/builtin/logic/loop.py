@@ -183,7 +183,9 @@ class _SubflowNode[ConfigT: LoopConfig](Node[ConfigT]):
             try:
                 node = node_class.from_config(render_config(node_class, step.config, scope))
                 step_ctx = NodeContext(
-                    node_id=f"{ctx.node_id}.{number}",
+                    # Item and step: the idempotency key must differ for every item, also
+                    # in nested loops, and stay the same when this attempt is delivered again.
+                    node_id=f"{ctx.node_id}.{index}.{number}",
                     execution_id=ctx.execution_id,
                     attempt=ctx.attempt,
                     logger=ctx.logger,

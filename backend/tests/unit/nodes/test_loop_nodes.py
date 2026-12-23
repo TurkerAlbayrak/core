@@ -1,11 +1,13 @@
 """Loop and Parallel: sub-flows run once per item."""
 
 import asyncio
+import uuid
 from typing import Any
 
 import pytest
 
-from flowcore.modules.nodes.base import ErrorKind, Item, NodeContext, NodeError
+from flowcore.modules.nodes.base import ErrorKind, Item, NodeContext, NodeError, NodeResult
+from flowcore.modules.nodes.builtin.data.transform import TransformNode
 from flowcore.modules.nodes.builtin.logic.loop import (
     LoopConfig,
     LoopNode,
@@ -84,6 +86,34 @@ async def test_parallel_overlaps_iterations_up_to_its_concurrency(
     node = parallel(step("data.transform", set={"x": 1}), concurrency=2)
     await node.execute(CTX, [{} for _ in range(6)])
     assert peak == 2
+
+
+@pytest.mark.parametrize("make", [loop, parallel])
+async def test_every_item_and_step_has_its_own_idempotency_key(
+    make: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keys: list[str] = []
+    execute = TransformNode.execute
+
+    async def recording(self: TransformNode, ctx: NodeContext, items: list[Item]) -> NodeResult:
+        keys.append(ctx.idempotency_key)
+        return await execute(self, ctx, items)
+
+    monkeypatch.setattr(TransformNode, "execute", recording)
+    send = step("data.transform", set={"sent": True})
+    # Each item goes through two steps, then through a nested loop.
+    node = make(send, send, step("logic.loop", steps=[send]))
+    ctx = NodeContext(node_id="each", execution_id=uuid.uuid4(), attempt=2)
+
+    await node.execute(ctx, [{"order": 1}, {"order": 2}, {"order": 3}])
+    first = sorted(keys)
+    assert len(first) == len(set(first)) == 9
+    assert f"{ctx.execution_id}:each.2.1:2" in first
+    assert f"{ctx.execution_id}:each.2.2.0.0:2" in first
+
+    keys.clear()
+    await node.execute(ctx, [{"order": 1}, {"order": 2}, {"order": 3}])  # delivered again
+    assert sorted(keys) == first
 
 
 @pytest.mark.parametrize("make", [loop, parallel])

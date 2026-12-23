@@ -109,7 +109,7 @@ Workspace kapsamı için path seçildi: kural tek, kapsam URL'den okunur (log, l
 | GET | `/api/v1/workspaces/{ws}/executions/{id}/nodes` | Tüm node_run'lar (attempt'ler dahil) | viewer | 7 |
 | GET | `/api/v1/workspaces/{ws}/executions/{id}/nodes/{node_id}` | Node input/output/hata | viewer | 7 |
 | POST | `/api/v1/workspaces/{ws}/executions/{id}/cancel` | İptal | editor | 7 |
-| POST | `/api/v1/workspaces/{ws}/executions/{id}/retry` | Başarısız node'lardan / belirtilen node'lardan tekrar | editor | 10 |
+| POST | `/api/v1/workspaces/{ws}/executions/{id}/retry` | Başarısız execution'ı tekrar çalıştırır: başarılı olmayan node'lar + `nodes` ve alt akışları → 202 | editor | 10 |
 | POST | `/api/v1/workspaces/{ws}/executions/{id}/replay` | Belirli node'dan yeni execution (Time Travel) | editor | 16 |
 | GET | `/api/v1/workspaces/{ws}/executions/{a}/diff/{b}` | Node bazlı karşılaştırma | viewer | 16 |
 
@@ -120,8 +120,8 @@ Worker'lar ve kuyruklar tek bir workspace'e değil bütün sisteme aittir: bir w
 |---|---|---|---|---|
 | GET | `/api/v1/system/queues` | Stream uzunlukları, pending, en eski bekleme (tüm sistem) | platform admin | 11 |
 | GET | `/api/v1/system/workers` | Worker listesi, kapasite, CPU/RAM, durum (tüm sistem) | platform admin | 11 |
-| GET | `/api/v1/workspaces/{ws}/dlq` | DLQ kayıtları (workspace kapsamlı) | admin | 10 |
-| POST | `/api/v1/workspaces/{ws}/dlq/{id}/requeue` | Yeniden kuyruğa al | admin | 10 |
+| GET | `/api/v1/workspaces/{ws}/dlq` | DLQ kayıtları (workspace kapsamlı, `status` filtresi, varsayılan `open`) | admin | 10 |
+| POST | `/api/v1/workspaces/{ws}/dlq/{id}/requeue` | Execution'ı retry eder → 202 | admin | 10 |
 | DELETE | `/api/v1/workspaces/{ws}/dlq/{id}` | Kaydı kapat | admin | 10 |
 
 ### Trigger

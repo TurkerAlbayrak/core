@@ -26,7 +26,7 @@ class TaskQueue(Protocol):
 | `fc:results` | Stream | `orchestrators` | Worker sonuçları |
 | `fc:control` | Stream | `orchestrators` | execution.start, approval.decided, cancel |
 | `fc:delayed` | Sorted set | — | score = epoch ms; retry, wait, timeout |
-| `fc:dlq` | Stream | — | Tükenen görevler (sebep + son hata) |
+| ~~`fc:dlq`~~ | — | — | DLQ PostgreSQL'de `dead_letters` tablosunda tutulur (aşağıya bakın) |
 | `fc:worker:{id}` | Hash, TTL 15 sn | — | Heartbeat: host, pid, pools, capacity, in_flight, cpu, mem |
 | `fc:workers` | Set | — | Kayıtlı worker id'leri |
 | `fc:cancel:{execution_id}` | String, TTL | — | İptal sinyali |
@@ -86,14 +86,16 @@ flowchart LR
     C -- transient --> R{Deneme hakkı kaldı mı?}
     C -- permanent / user --> X[execution failed]
     R -- evet --> Z[ZADD fc:delayed<br/>now + backoff]
-    R -- hayır --> D[XADD fc:dlq]
+    R -- hayır --> D[INSERT dead_letters]
     D --> X
     Z --> S[scheduler: zamanı gelenleri<br/>Lua ile ZREM + XADD]
     S --> T[fc:tasks:*]
 ```
 
 - Gecikmeli kuyruğu taşıyan Lua betiği `ZRANGEBYSCORE` + `ZREM` + `XADD`'i atomik yapar; iki scheduler aynı işi iki kez taşıyamaz.
-- **DLQ kaydı:** orijinal mesaj, tüm attempt'lerin hata özeti, son worker, zaman. `GET /dlq` listeler; `POST /dlq/{id}/requeue` yeni attempt oluşturup kuyruğa alır.
+- Scheduler servisi gelene kadar (Gün 11) taşıma işini her API sürecindeki `QueueDispatcher` 500 ms'de bir yapar; Lua betiği atomik olduğu için birden çok süreç güvenlidir. Skor ve "şimdi" Redis'in saatinden (`TIME`) okunur.
+- **DLQ kaydı:** `dead_letters` tablosu (PostgreSQL), node run'ı `failed` yapan transaction'da yazılır: sebep (`retries_exhausted` | `engine_error`), son hata, node'un tüm attempt'lerinin özeti, son worker, zaman. Redis stream yerine tablo seçildi: kayıtlar workspace kapsamlı listelenir, stream kırpmasından (`MAXLEN`) etkilenmez ve execution ile ilişkilidir. `GET /dlq` listeler; `POST /dlq/{id}/requeue` execution'ı retry eder (yeni attempt'ler, kayıt `requeued`); `DELETE /dlq/{id}` kaydı kapatır (`closed`).
+- `permanent` / `user` hatalar DLQ'ya girmez: tekrar denense aynı şekilde düşer; execution'ın `error` alanı ve node run'lar yeterli kayıttır.
 - **Zehirli mesaj:** ayrıştırılamayan mesaj doğrudan DLQ'ya gider, worker'ı çökertmez.
 
 ## Öncelik ve adil dağıtım

@@ -108,6 +108,20 @@ source_modules = ["flowcore.modules.nodes"]
 forbidden_modules = ["flowcore.modules.workflows"]
 
 [[tool.importlinter.contracts]]
+# The queue carries plain string messages; what they mean is up to the engine.
+name = "queue depends on no other module"
+type = "forbidden"
+source_modules = ["flowcore.modules.queue"]
+forbidden_modules = [
+    "flowcore.modules.auth",
+    "flowcore.modules.executions",
+    "flowcore.modules.expressions",
+    "flowcore.modules.nodes",
+    "flowcore.modules.workflows",
+    "flowcore.modules.workspaces",
+]
+
+[[tool.importlinter.contracts]]
 # The expression language is pure: it reads the values it is given and nothing else.
 name = "expressions depend on no other module"
 type = "forbidden"

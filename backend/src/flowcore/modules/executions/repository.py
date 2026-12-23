@@ -1,12 +1,18 @@
 """Database access for executions. Listing and lookup queries are scoped to a workspace."""
 
 import uuid
+from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from flowcore.core.pagination import CursorParams, Page, paginate
-from flowcore.modules.executions.models import Execution, NodeRun
+from flowcore.modules.executions.models import (
+    DeadLetter,
+    DeadLetterStatus,
+    Execution,
+    NodeRun,
+)
 from flowcore.modules.executions.state import ExecutionStatus
 
 
@@ -83,3 +89,56 @@ async def list_executions(
     if status is not None:
         statement = statement.where(Execution.status == status)
     return await paginate(session, statement, key=Execution.id, params=params)
+
+
+async def list_dead_letters(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    params: CursorParams,
+    *,
+    status: DeadLetterStatus,
+) -> Page[DeadLetter]:
+    """Newest first."""
+    statement = select(DeadLetter).where(
+        DeadLetter.workspace_id == workspace_id, DeadLetter.status == status
+    )
+    return await paginate(session, statement, key=DeadLetter.id, params=params)
+
+
+async def get_dead_letter(
+    session: AsyncSession, workspace_id: uuid.UUID, dead_letter_id: uuid.UUID
+) -> DeadLetter | None:
+    letter: DeadLetter | None = await session.scalar(
+        select(DeadLetter).where(
+            DeadLetter.workspace_id == workspace_id, DeadLetter.id == dead_letter_id
+        )
+    )
+    return letter
+
+
+async def close_dead_letter(
+    session: AsyncSession, workspace_id: uuid.UUID, dead_letter_id: uuid.UUID, now: datetime
+) -> bool:
+    """Close an entry if it is still open; ``False`` if it was dealt with meanwhile."""
+    closed = await session.scalar(
+        update(DeadLetter)
+        .where(
+            DeadLetter.workspace_id == workspace_id,
+            DeadLetter.id == dead_letter_id,
+            DeadLetter.status == DeadLetterStatus.OPEN,
+        )
+        .values(status=DeadLetterStatus.CLOSED, resolved_at=now)
+        .returning(DeadLetter.id)
+    )
+    return closed is not None
+
+
+async def resolve_dead_letters(
+    session: AsyncSession, execution_id: uuid.UUID, status: DeadLetterStatus, now: datetime
+) -> None:
+    """Mark every open entry of an execution as dealt with."""
+    await session.execute(
+        update(DeadLetter)
+        .where(DeadLetter.execution_id == execution_id, DeadLetter.status == DeadLetterStatus.OPEN)
+        .values(status=status, resolved_at=now)
+    )

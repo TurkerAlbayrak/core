@@ -34,16 +34,27 @@ class TriggerType(StrEnum):
     REPLAY = "replay"
 
 
-def _text_enum[E: StrEnum](enum: type[E], name: str) -> Enum:
+def _text_enum[E: StrEnum](enum: type[E], name: str, *, length: int = 16) -> Enum:
     # Text with a CHECK constraint: adding a value needs no enum type migration.
     return Enum(
         enum,
         name=name,
         native_enum=False,
         create_constraint=True,
-        length=16,
+        length=length,
         values_callable=lambda members: [member.value for member in members],
     )
+
+
+class DeadLetterReason(StrEnum):
+    RETRIES_EXHAUSTED = "retries_exhausted"  # a transient error outlasted the retries
+    ENGINE_ERROR = "engine_error"  # the engine could not record the node's outcome
+
+
+class DeadLetterStatus(StrEnum):
+    OPEN = "open"
+    REQUEUED = "requeued"  # the execution was retried
+    CLOSED = "closed"  # dismissed by a user
 
 
 class Execution(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -110,3 +121,36 @@ class NodeRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     started_at: Mapped[datetime | None] = mapped_column(default=None)
     finished_at: Mapped[datetime | None] = mapped_column(default=None)
     handled_at: Mapped[datetime | None] = mapped_column(default=None)
+
+
+class DeadLetter(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """A node attempt that failed for a reason that may pass, kept for a person to act on.
+
+    Only failures worth trying again land here: a transient error that used up its
+    retries (an outage outlasting the backoff) or an engine error. A permanent or user
+    error would fail the same way again; the failed execution already records it.
+    Requeuing retries the execution (POST /executions/{id}/retry).
+    """
+
+    __tablename__ = "dead_letters"
+    __table_args__ = (
+        Index("ix_dead_letters_workspace_id_status_id", "workspace_id", "status", "id"),
+        # One entry per attempt, however often its failure is recorded.
+        UniqueConstraint("execution_id", "node_id", "attempt"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id"))
+    execution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("executions.id", ondelete="CASCADE"))
+    node_id: Mapped[str]
+    attempt: Mapped[int]
+    reason: Mapped[DeadLetterReason] = mapped_column(
+        _text_enum(DeadLetterReason, "dead_letter_reason", length=32)
+    )
+    status: Mapped[DeadLetterStatus] = mapped_column(
+        _text_enum(DeadLetterStatus, "dead_letter_status"), default=DeadLetterStatus.OPEN
+    )
+    error: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    # Every attempt of the node: number, error, worker and end time.
+    attempts: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    worker_id: Mapped[str | None] = mapped_column(default=None)
+    resolved_at: Mapped[datetime | None] = mapped_column(default=None)

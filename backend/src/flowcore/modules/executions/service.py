@@ -1,7 +1,9 @@
-"""Starting, listing, inspecting and cancelling executions inside a workspace."""
+"""Starting, listing, inspecting, retrying and cancelling executions inside a workspace,
+and the dead letters their failures leave."""
 
 import uuid
 from collections.abc import Collection
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from sqlalchemy.exc import IntegrityError
@@ -11,7 +13,13 @@ from flowcore.core.errors import ConflictError, NotFoundError
 from flowcore.core.logging import get_logger
 from flowcore.core.pagination import CursorParams, Page
 from flowcore.modules.executions import repository
-from flowcore.modules.executions.models import Execution, NodeRun, TriggerType
+from flowcore.modules.executions.models import (
+    DeadLetter,
+    DeadLetterStatus,
+    Execution,
+    NodeRun,
+    TriggerType,
+)
 from flowcore.modules.executions.state import ExecutionStatus
 from flowcore.modules.workflows import service as workflows
 from flowcore.modules.workspaces.service import Access
@@ -152,3 +160,65 @@ async def cancel_execution(
     await session.refresh(execution)
     logger.info("execution_cancel_requested", execution_id=str(execution_id))
     return execution
+
+
+async def list_dead_letters(
+    session: AsyncSession, access: Access, params: CursorParams, *, status: DeadLetterStatus
+) -> Page[DeadLetter]:
+    return await repository.list_dead_letters(session, access.workspace.id, params, status=status)
+
+
+async def _dead_letter(
+    session: AsyncSession, access: Access, dead_letter_id: uuid.UUID
+) -> DeadLetter:
+    letter = await repository.get_dead_letter(session, access.workspace.id, dead_letter_id)
+    if letter is None:
+        raise NotFoundError("Dead letter not found", code="dead_letter.not_found")
+    return letter
+
+
+def _resolved(letter: DeadLetter) -> ConflictError:
+    return ConflictError(f"Dead letter is already {letter.status}", code="dead_letter.resolved")
+
+
+async def requeue_dead_letter(
+    session: AsyncSession, access: Access, dead_letter_id: uuid.UUID, dispatcher: Dispatcher
+) -> DeadLetter:
+    """Retry the execution the entry belongs to; the retry marks its entries requeued.
+
+    An entry requeued earlier is accepted while its execution still has queued tasks:
+    publishing them may have failed, and requeuing again publishes them once more.
+    """
+    letter = await _dead_letter(session, access, dead_letter_id)
+    if letter.status is DeadLetterStatus.REQUEUED:
+        execution = await get_execution(session, access, letter.execution_id)
+        if execution.status is not ExecutionStatus.RUNNING:
+            raise _resolved(letter)
+        try:
+            await dispatcher.retry(letter.execution_id, [])
+        except ConflictError as exc:  # nothing is queued: the requeue did its work
+            raise _resolved(letter) from exc
+    elif letter.status is DeadLetterStatus.OPEN:
+        await dispatcher.retry(letter.execution_id, [])
+    else:
+        raise _resolved(letter)
+    await session.refresh(letter)
+    logger.info("dead_letter_requeued", dead_letter_id=str(letter.id))
+    return letter
+
+
+async def close_dead_letter(
+    session: AsyncSession, access: Access, dead_letter_id: uuid.UUID
+) -> DeadLetter:
+    """Dismiss an entry without running anything; the execution stays failed."""
+    letter = await _dead_letter(session, access, dead_letter_id)
+    # Decided by the database: a requeue may have committed since the entry was read.
+    closed = await repository.close_dead_letter(
+        session, access.workspace.id, dead_letter_id, datetime.now(UTC)
+    )
+    await session.commit()
+    await session.refresh(letter)
+    if not closed:
+        raise _resolved(letter)
+    logger.info("dead_letter_closed", dead_letter_id=str(letter.id))
+    return letter

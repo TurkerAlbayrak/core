@@ -30,6 +30,7 @@ def test_each_request_gets_a_working_session(database_url: str) -> None:
     assert response.json() == [
         "alembic_version",
         "api_keys",
+        "dead_letters",
         "executions",
         "node_runs",
         "refresh_tokens",

@@ -108,6 +108,9 @@ class Node[ConfigT: BaseModel](ABC):
     output_model: ClassVar[builtins.type[BaseModel] | None] = None
     input_ports: ClassVar[tuple[str, ...]] = (MAIN_PORT,)
     output_ports: ClassVar[tuple[str, ...]] = (MAIN_PORT,)
+    # Config fields the engine leaves unresolved: the node resolves their ``{{ }}``
+    # expressions itself, against its own variables (a Loop, once per item).
+    raw_config_fields: ClassVar[frozenset[str]] = frozenset()
     # True when the configured node decides its output ports (see :meth:`outputs`).
     dynamic_outputs: ClassVar[bool] = False
     default_timeout_seconds: ClassVar[float] = 60

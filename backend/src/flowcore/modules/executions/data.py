@@ -23,8 +23,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from flowcore.modules.executions.dag import CompiledDag
-from flowcore.modules.expressions import ExpressionError, render
+from flowcore.modules.expressions import ExpressionError
 from flowcore.modules.nodes.base import MAIN_PORT, ErrorKind, Item, NodeError, NodeResult
+from flowcore.modules.nodes.templating import render_config
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,7 +198,7 @@ def prepare_input(
         items = gather_items(dag, node_id, results, execution)
     scope = build_scope(dag, node_id, results, items, execution)
     try:
-        config = render(dag.nodes[node_id].spec.config, scope)
+        config = render_config(dag.nodes[node_id].node_class, dag.nodes[node_id].spec.config, scope)
     except ExpressionError as exc:
         raise NodeError(
             f"Cannot resolve config of {node_id!r}: {exc}", kind=ErrorKind.USER

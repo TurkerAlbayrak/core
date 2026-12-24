@@ -7,8 +7,12 @@ import { Notice } from "./components/Notice";
 import { RequireSignedOut, RequireSignIn, SessionGate } from "./features/auth/guards";
 import { LoginPage } from "./features/auth/LoginPage";
 import { RegisterPage } from "./features/auth/RegisterPage";
-import { SignOutButton } from "./features/auth/SignOutButton";
 import { useSession } from "./features/auth/useSession";
+import { HomeRedirect } from "./features/workspaces/HomeRedirect";
+import { MeGate } from "./features/workspaces/MeGate";
+import { NewWorkspacePage } from "./features/workspaces/NewWorkspacePage";
+import { OverviewPage } from "./features/workspaces/OverviewPage";
+import { WorkspaceLayout } from "./features/workspaces/WorkspaceLayout";
 
 function createQueryClient(): QueryClient {
   return new QueryClient({
@@ -33,7 +37,13 @@ function Pages() {
             <Route path="register" element={<RegisterPage />} />
           </Route>
           <Route element={<RequireSignIn />}>
-            <Route index element={<SignOutButton />} />
+            <Route element={<MeGate />}>
+              <Route index element={<HomeRedirect />} />
+              <Route path="workspaces/new" element={<NewWorkspacePage />} />
+              <Route path="w/:slug" element={<WorkspaceLayout />}>
+                <Route index element={<OverviewPage />} />
+              </Route>
+            </Route>
           </Route>
         </Route>
         <Route

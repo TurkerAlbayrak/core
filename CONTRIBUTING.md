@@ -4,6 +4,7 @@
 
 - [uv](https://docs.astral.sh/uv/) (Python 3.12'yi kendisi kurar)
 - Docker Desktop (Compose v2)
+- Node.js 22.12+ (frontend)
 - [pre-commit](https://pre-commit.com/): `uv tool install pre-commit`
 
 ## Kurulum
@@ -43,6 +44,27 @@ uv run pytest --cov                     # tümü; compose açık olmalı
 `integration` işaretli testler gerçek PostgreSQL ve Redis'e bağlanır. Test oturumu başında
 `flowcore_test` veritabanı sıfırdan oluşturulup migration'larla kurulur; her test kendi
 transaction'ında çalışır ve sonunda geri alınır.
+
+## Frontend
+
+`frontend/` içinde. Geliştirme sunucusu `/api` isteklerini `http://127.0.0.1:8000` adresine
+iletir; başka bir adres için `$env:FLOWCORE_API_URL` ayarlanır.
+
+```powershell
+npm ci
+npm run dev            # http://localhost:5173
+
+npm run lint           # CI'daki kontroller
+npm run format:check
+npm test
+npm run build          # tip kontrolü + derleme
+```
+
+API değişince tipler yeniden üretilip commit'lenir (ADR-0011); CI güncel olmayan dosyayı reddeder:
+
+```powershell
+npm run gen:api        # src/api/schema.d.ts; API'nin çalışıyor olması gerekmez
+```
 
 ## Veritabanı migration'ları
 

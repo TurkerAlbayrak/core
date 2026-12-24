@@ -281,6 +281,14 @@ Invoke-RestMethod http://localhost:8000/health   # {"status":"ok", ...}
 Invoke-RestMethod http://localhost:8000/ready    # PostgreSQL + Redis kontrolü
 ```
 
+Web arayüzü ayrı çalışır (Node.js 22.12+), API açıkken http://localhost:5173:
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
 API dokümantasyonu: http://localhost:8000/docs · Geliştirme ortamı ve kontroller: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ### Kimlik doğrulama

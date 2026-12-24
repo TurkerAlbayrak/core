@@ -1,0 +1,20 @@
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vitest/config";
+
+// 127.0.0.1, not localhost: on Windows localhost tries IPv6 first, where the API does not listen.
+const API_URL = process.env.FLOWCORE_API_URL ?? "http://127.0.0.1:8000";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  server: {
+    // The API is served from the same origin, so the refresh cookie works and CORS is not needed.
+    proxy: { "/api": API_URL },
+  },
+  test: {
+    environment: "jsdom",
+    setupFiles: "src/test/setup.ts",
+    restoreMocks: true,
+    unstubGlobals: true,
+  },
+});

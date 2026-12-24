@@ -382,7 +382,7 @@ Tam liste ve şemalar Gün 1'de `docs/architecture/06-api.md`'de; sonrasında ka
 
 ## 11. Frontend tasarımı
 
-- **Stack:** Vite, React 18, TypeScript strict, Tailwind, React Router, TanStack Query, React Flow, Zustand (yalnızca editör durumu)
+- **Stack:** Vite, React 19, TypeScript strict, Tailwind, React Router, TanStack Query, React Flow, Zustand (yalnızca editör durumu)
 - **Veri:** sunucu durumu yalnızca TanStack Query'de; WS olayları ilgili query cache'ini günceller
 - **Auth:** access token bellekte, refresh token `httpOnly` cookie; 401'de tek seferlik sessiz yenileme
 - **Editör:** node paleti `GET /nodes`'tan, config formu JSON Schema'dan (`@rjsf/core`), kaydetmeden önce istemci doğrulaması + sunucu `validate`

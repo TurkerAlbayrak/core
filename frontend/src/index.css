@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+/* Colours are roles, not shades: components never need a separate dark variant. */
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-danger: var(--danger);
+}
+
+:root {
+  color-scheme: light;
+  --canvas: #f4f7f7;
+  --surface: #ffffff;
+  --line: #ccd7d7;
+  --ink: #132a2c;
+  --muted: #526a6d;
+  --accent: #0f766e;
+  --on-accent: #ffffff;
+  --danger: #b42318;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #0c1719;
+  --surface: #132225;
+  --line: #2a3f43;
+  --ink: #e3eeee;
+  --muted: #93abae;
+  --accent: #2dd4bf;
+  --on-accent: #06302c;
+  --danger: #ff9b8f;
+}
+
+@layer base {
+  body {
+    @apply bg-canvas text-ink antialiased;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}

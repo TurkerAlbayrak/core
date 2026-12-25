@@ -14,4 +14,7 @@ Faz 1–3 sonu (Gün 12) itibarıyla çalışmayan ya da sınırlı çalışan k
 | Güvenlik | Webhook uçlarında istek sınırı (rate limit) yok | Gün 21 |
 | Kuyruk | Tarama yalnızca `pending` execution ve `queued` node run'ları kapsar; Redis verisi kaybolursa `running` durumdaki node run'ların sonucu gelmeyebilir ve execution açık kalır | Planlanmadı |
 | Kuyruk | Stream'ler yaklaşık 100.000 mesajda kırpılır; kırpılan iş taramayla geri gelir ama gecikir | Yük testinde ölçülecek |
+| Arayüz | Adım adları, açıklamaları ve form etiketleri node kataloğundan geldiği için İngilizce | Planlanmadı |
+| Arayüz | Çıkışları config'e bağlı tek node Switch olduğundan editör bu kuralı kendi içinde bilir; aynı özellikte bir eklenti node'unun çıkışları görünmez | Planlanmadı |
+| Arayüz | Workflow etkinleştirme, silme ve node başına retry / timeout ayarı editörde yok; mevcut değerler korunur | Planlanmadı |
 | Test | Worker çökmesi süreç içinde canlandırılıyor; gerçek `docker kill` ile denenmedi | Final E2E (Gün 23) |

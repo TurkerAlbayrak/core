@@ -1,9 +1,10 @@
 import { vi } from "vitest";
 
 type Handler = (request: Request) => Response | Promise<Response>;
+export type Handlers = Record<string, Handler>;
 
 /** Replace `fetch` with a table of `"METHOD /path"` handlers. Returns the requests received. */
-export function mockServer(handlers: Record<string, Handler>): Request[] {
+export function mockServer(handlers: Handlers): Request[] {
   const requests: Request[] = [];
   vi.stubGlobal("fetch", async (request: Request) => {
     requests.push(request.clone());
@@ -37,9 +38,9 @@ export function tokenResponse(userId: string, serial = 1): Response {
   });
 }
 
-export function membership(name: string, slug: string) {
+export function membership(name: string, slug: string, role = "owner") {
   return {
-    role: "owner",
+    role,
     workspace: {
       id: `id-${slug}`,
       name,

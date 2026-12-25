@@ -1,39 +1,17 @@
-import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 
-import { restoreSession } from "./api/session";
-import { App } from "./App";
-import { failure, membership, mockServer, ok, tokenResponse } from "./test/server";
-
-type Handlers = Parameters<typeof mockServer>[0];
+import { me, openApp, SIGNED_IN } from "./test/app";
+import { failure, type Handlers, membership, ok, tokenResponse } from "./test/server";
 
 const OPS = membership("Ops", "ops");
 const DATA = membership("Data", "data");
 const NO_COOKIE: Handlers = {
   "POST /api/v1/auth/refresh": () => failure(401, "auth.invalid_token"),
 };
-const SIGNED_IN: Handlers = { "POST /api/v1/auth/refresh": () => tokenResponse("ada") };
-
-const me = (...memberships: unknown[]): Handlers => ({
-  "GET /api/v1/me": () =>
-    ok({ id: "ada", email: "ada@example.com", display_name: "Ada", memberships }),
-});
-
-async function open(path: string, handlers: Handlers) {
-  const requests = mockServer(handlers);
-  await restoreSession();
-  const { unmount } = render(
-    <MemoryRouter initialEntries={[path]}>
-      <App />
-    </MemoryRouter>,
-  );
-  return { requests, unmount, user: userEvent.setup() };
-}
 
 test("signing in leads back to the page that was asked for", async () => {
-  const { user } = await open("/w/data", {
+  const { user } = await openApp("/w/data", {
     ...NO_COOKIE,
     ...me(OPS, DATA),
     "POST /api/v1/auth/login": () => tokenResponse("ada"),
@@ -47,7 +25,7 @@ test("signing in leads back to the page that was asked for", async () => {
 });
 
 test("a wrong password is explained on the form", async () => {
-  const { user } = await open("/login", {
+  const { user } = await openApp("/login", {
     ...NO_COOKIE,
     "POST /api/v1/auth/login": () => failure(401, "auth.invalid_credentials"),
   });
@@ -61,7 +39,7 @@ test("a wrong password is explained on the form", async () => {
 
 test("a new user registers, creates a workspace and lands in it", async () => {
   const memberships: unknown[] = [];
-  const { user, requests } = await open("/register", {
+  const { user, requests } = await openApp("/register", {
     ...NO_COOKIE,
     "POST /api/v1/auth/register": () => ok({ id: "ada" }, 201),
     "POST /api/v1/auth/login": () => tokenResponse("ada"),
@@ -86,7 +64,7 @@ test("a new user registers, creates a workspace and lands in it", async () => {
 });
 
 test("a field the server refuses is marked", async () => {
-  const { user } = await open("/workspaces/new", {
+  const { user } = await openApp("/workspaces/new", {
     ...SIGNED_IN,
     ...me(),
     "POST /api/v1/workspaces": () =>
@@ -104,25 +82,25 @@ test("a field the server refuses is marked", async () => {
 
 test("switching the workspace is remembered for the next visit", async () => {
   const handlers = { ...SIGNED_IN, ...me(OPS, DATA) };
-  const { user, unmount } = await open("/", handlers);
+  const { user, unmount } = await openApp("/", handlers);
   await screen.findByRole("heading", { name: "Ops" });
 
   await user.selectOptions(screen.getByLabelText("Workspace"), "Data");
   await screen.findByRole("heading", { name: "Data" });
 
   unmount();
-  await open("/", handlers);
+  await openApp("/", handlers);
   expect(await screen.findByRole("heading", { name: "Data" })).toBeVisible();
 });
 
 test("a workspace the user is not a member of is not found", async () => {
-  await open("/w/secret", { ...SIGNED_IN, ...me(OPS) });
+  await openApp("/w/secret", { ...SIGNED_IN, ...me(OPS) });
 
   expect(await screen.findByRole("heading", { name: "Workspace bulunamadı" })).toBeVisible();
 });
 
 test("signing out returns to the sign-in page", async () => {
-  const { user } = await open("/w/ops", {
+  const { user } = await openApp("/w/ops", {
     ...SIGNED_IN,
     ...me(OPS),
     "POST /api/v1/auth/logout": () => new Response(null, { status: 204 }),
@@ -134,7 +112,7 @@ test("signing out returns to the sign-in page", async () => {
 });
 
 test("the theme choice is applied and kept", async () => {
-  const { user } = await open("/w/ops", { ...SIGNED_IN, ...me(OPS) });
+  const { user } = await openApp("/w/ops", { ...SIGNED_IN, ...me(OPS) });
 
   await user.click(await screen.findByRole("button", { name: "Koyu tema" }));
 

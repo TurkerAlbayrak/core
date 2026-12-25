@@ -1,0 +1,364 @@
+[
+  {
+    "type": "integration.http_request",
+    "category": "integration",
+    "title": "HTTP Request",
+    "description": "Sends an HTTP request and outputs the status, headers and body.",
+    "input_ports": ["main"],
+    "output_ports": ["main"],
+    "dynamic_outputs": false,
+    "config_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "default": "GET",
+          "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"],
+          "title": "Method",
+          "type": "string"
+        },
+        "url": {
+          "description": "http(s) URL; may be built from an expression",
+          "maxLength": 2048,
+          "pattern": "^(https?://|\\{\\{)",
+          "title": "Url",
+          "type": "string"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Headers",
+          "type": "object"
+        },
+        "query": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "title": "Query",
+          "type": "object"
+        },
+        "body": {
+          "default": null,
+          "description": "Sent as JSON",
+          "title": "Body"
+        },
+        "timeout_seconds": {
+          "default": 30,
+          "description": "Request timeout. Without a node-level timeout_seconds the node may run 5 s longer; a node-level value is a hard limit and wins if it is shorter.",
+          "exclusiveMinimum": 0,
+          "maximum": 300,
+          "title": "Timeout Seconds",
+          "type": "number"
+        },
+        "fail_on_error_status": {
+          "default": true,
+          "description": "Fail the node on 4xx/5xx instead of returning the response",
+          "title": "Fail On Error Status",
+          "type": "boolean"
+        },
+        "max_response_bytes": {
+          "default": 1000000,
+          "maximum": 10000000,
+          "minimum": 1,
+          "title": "Max Response Bytes",
+          "type": "integer"
+        },
+        "idempotency_header": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Header that carries the attempt's idempotency key (e.g. Idempotency-Key), so an API that deduplicates requests ignores a repeated delivery; not sent if unset",
+          "title": "Idempotency Header"
+        }
+      },
+      "required": ["url"],
+      "title": "HttpRequestConfig",
+      "type": "object"
+    },
+    "input_schema": null,
+    "output_schema": {
+      "properties": {
+        "status": {
+          "title": "Status",
+          "type": "integer"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Headers",
+          "type": "object"
+        },
+        "body": {
+          "title": "Body"
+        }
+      },
+      "required": ["status", "headers", "body"],
+      "title": "HttpResponseItem",
+      "type": "object"
+    },
+    "default_timeout_seconds": 35.0,
+    "max_concurrency": null,
+    "long_running": false
+  },
+  {
+    "type": "logic.if",
+    "category": "logic",
+    "title": "If / Else",
+    "description": "Sends each item to 'true' or 'false' depending on its conditions.",
+    "input_ports": ["main"],
+    "output_ports": ["true", "false"],
+    "dynamic_outputs": false,
+    "config_schema": {
+      "$defs": {
+        "Combine": {
+          "enum": ["all", "any"],
+          "type": "string"
+        },
+        "Condition": {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "description": "Dotted path, e.g. body.status",
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Field",
+              "type": "string"
+            },
+            "operator": {
+              "$ref": "#/$defs/Operator"
+            },
+            "value": {
+              "default": null,
+              "title": "Value"
+            }
+          },
+          "required": ["field", "operator"],
+          "title": "Condition",
+          "type": "object"
+        },
+        "Operator": {
+          "enum": ["eq", "ne", "gt", "gte", "lt", "lte", "contains", "exists", "not_exists"],
+          "title": "Operator",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "conditions": {
+          "items": {
+            "$ref": "#/$defs/Condition"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Conditions",
+          "type": "array"
+        },
+        "combine": {
+          "$ref": "#/$defs/Combine",
+          "default": "all"
+        }
+      },
+      "required": ["conditions"],
+      "title": "IfElseConfig",
+      "type": "object"
+    },
+    "input_schema": null,
+    "output_schema": null,
+    "default_timeout_seconds": 10.0,
+    "max_concurrency": null,
+    "long_running": false
+  },
+  {
+    "type": "logic.switch",
+    "category": "logic",
+    "title": "Switch",
+    "description": "Sends each item to the port of the rule it matches.",
+    "input_ports": ["main"],
+    "output_ports": [],
+    "dynamic_outputs": true,
+    "config_schema": {
+      "$defs": {
+        "Combine": {
+          "enum": ["all", "any"],
+          "type": "string"
+        },
+        "Condition": {
+          "additionalProperties": false,
+          "properties": {
+            "field": {
+              "description": "Dotted path, e.g. body.status",
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Field",
+              "type": "string"
+            },
+            "operator": {
+              "$ref": "#/$defs/Operator"
+            },
+            "value": {
+              "default": null,
+              "title": "Value"
+            }
+          },
+          "required": ["field", "operator"],
+          "title": "Condition",
+          "type": "object"
+        },
+        "Operator": {
+          "enum": ["eq", "ne", "gt", "gte", "lt", "lte", "contains", "exists", "not_exists"],
+          "title": "Operator",
+          "type": "string"
+        },
+        "SwitchRule": {
+          "additionalProperties": false,
+          "properties": {
+            "port": {
+              "description": "Output port the matching items go to",
+              "pattern": "^[a-z][a-z0-9_]{0,31}$",
+              "title": "Port",
+              "type": "string"
+            },
+            "conditions": {
+              "items": {
+                "$ref": "#/$defs/Condition"
+              },
+              "maxItems": 20,
+              "minItems": 1,
+              "title": "Conditions",
+              "type": "array"
+            },
+            "combine": {
+              "$ref": "#/$defs/Combine",
+              "default": "all"
+            }
+          },
+          "required": ["port", "conditions"],
+          "title": "SwitchRule",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/SwitchRule"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Rules",
+          "type": "array"
+        },
+        "mode": {
+          "default": "first",
+          "enum": ["first", "all"],
+          "title": "Mode",
+          "type": "string"
+        },
+        "fallback_port": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_]{0,31}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "fallback",
+          "description": "Port for items no rule matches; null drops them",
+          "title": "Fallback Port"
+        }
+      },
+      "required": ["rules"],
+      "title": "SwitchConfig",
+      "type": "object"
+    },
+    "input_schema": null,
+    "output_schema": null,
+    "default_timeout_seconds": 10.0,
+    "max_concurrency": null,
+    "long_running": false
+  },
+  {
+    "type": "trigger.event",
+    "category": "trigger",
+    "title": "Event Trigger",
+    "description": "Starts the workflow when its event is published to POST /api/v1/workspaces/{ws}/events/{event}; passes the event payload on.",
+    "input_ports": [],
+    "output_ports": ["main"],
+    "dynamic_outputs": false,
+    "config_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "event": {
+          "description": "Name the workflow listens to, e.g. order.created",
+          "examples": ["order.created"],
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,99}$",
+          "title": "Event",
+          "type": "string"
+        }
+      },
+      "required": ["event"],
+      "title": "EventTriggerConfig",
+      "type": "object"
+    },
+    "input_schema": null,
+    "output_schema": null,
+    "default_timeout_seconds": 5.0,
+    "max_concurrency": null,
+    "long_running": false
+  },
+  {
+    "type": "trigger.manual",
+    "category": "trigger",
+    "title": "Manual Trigger",
+    "description": "Starts the workflow on demand; passes the run payload on as items.",
+    "input_ports": [],
+    "output_ports": ["main"],
+    "dynamic_outputs": false,
+    "config_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "sample_items": {
+          "description": "Items used when the run is started without a payload (e.g. from the UI)",
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "maxItems": 100,
+          "title": "Sample Items",
+          "type": "array"
+        }
+      },
+      "title": "ManualTriggerConfig",
+      "type": "object"
+    },
+    "input_schema": null,
+    "output_schema": null,
+    "default_timeout_seconds": 5.0,
+    "max_concurrency": null,
+    "long_running": false
+  }
+]

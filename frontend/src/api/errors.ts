@@ -44,6 +44,8 @@ const MESSAGES: Record<string, string> = {
   "user.email_taken": "Bu e-posta adresiyle bir hesap zaten var.",
   "workspace.slug_taken": "Bu kısa ad kullanılıyor, başka bir tane seçin.",
   "workspace.not_found": "Workspace bulunamadı.",
+  "workflow.not_found": "İş akışı bulunamadı.",
+  "workflow.version_conflict": "Bu iş akışını siz düzenlerken başkası kaydetti.",
   "request.validation_failed": "Bazı alanlar geçersiz.",
 };
 

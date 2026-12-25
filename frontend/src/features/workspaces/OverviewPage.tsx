@@ -11,7 +11,7 @@ export function OverviewPage() {
   ] as const;
 
   return (
-    <div className="grid max-w-2xl gap-6">
+    <div className="grid max-w-2xl gap-6 p-6 md:p-10">
       <h1 className="text-2xl font-semibold break-words">{workspace.name}</h1>
       <dl className="divide-y divide-line rounded-md border border-line bg-surface">
         {facts.map(([name, value]) => (

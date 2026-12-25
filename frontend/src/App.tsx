@@ -8,6 +8,7 @@ import { RequireSignedOut, RequireSignIn, SessionGate } from "./features/auth/gu
 import { LoginPage } from "./features/auth/LoginPage";
 import { RegisterPage } from "./features/auth/RegisterPage";
 import { useSession } from "./features/auth/useSession";
+import { WorkflowsPage } from "./features/workflows/WorkflowsPage";
 import { HomeRedirect } from "./features/workspaces/HomeRedirect";
 import { MeGate } from "./features/workspaces/MeGate";
 import { NewWorkspacePage } from "./features/workspaces/NewWorkspacePage";
@@ -42,6 +43,7 @@ function Pages() {
               <Route path="workspaces/new" element={<NewWorkspacePage />} />
               <Route path="w/:slug" element={<WorkspaceLayout />}>
                 <Route index element={<OverviewPage />} />
+                <Route path="workflows" element={<WorkflowsPage />} />
               </Route>
             </Route>
           </Route>

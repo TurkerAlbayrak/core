@@ -9,6 +9,9 @@ import { useLoadedMe } from "./MeGate";
 import type { Membership } from "./queries";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 
+const NAV_LINK =
+  "rounded-md px-3 py-2 text-sm font-medium aria-[current=page]:bg-canvas aria-[current=page]:text-accent";
+
 /** Frame of every page inside a workspace. The workspace comes from the URL. */
 export function WorkspaceLayout() {
   const { slug } = useParams();
@@ -37,12 +40,11 @@ export function WorkspaceLayout() {
         <p className="px-1 text-lg font-semibold text-accent">FlowCore</p>
         <WorkspaceSwitcher memberships={me.memberships} current={membership.workspace.slug} />
         <nav aria-label="Ana menü" className="grid gap-1">
-          <NavLink
-            to={`/w/${membership.workspace.slug}`}
-            end
-            className="rounded-md px-3 py-2 text-sm font-medium aria-[current=page]:bg-canvas aria-[current=page]:text-accent"
-          >
+          <NavLink to={`/w/${membership.workspace.slug}`} end className={NAV_LINK}>
             Genel bakış
+          </NavLink>
+          <NavLink to={`/w/${membership.workspace.slug}/workflows`} className={NAV_LINK}>
+            İş akışları
           </NavLink>
         </nav>
         <div className="grid gap-2 md:mt-auto">
@@ -54,7 +56,7 @@ export function WorkspaceLayout() {
           <SignOutButton />
         </div>
       </aside>
-      <main className="min-w-0 p-6 md:p-10">
+      <main className="min-w-0">
         <Outlet context={membership} />
       </main>
     </div>

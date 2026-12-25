@@ -7,3 +7,8 @@ export const ROLE_NAMES: Record<Membership["role"], string> = {
   viewer: "İzleyici",
   approver: "Onaylayan",
 };
+
+/** Mirrors the `workflows.write` permission of the backend, which has the final say. */
+export function canEditWorkflows(role: Membership["role"]): boolean {
+  return role === "owner" || role === "admin" || role === "editor";
+}

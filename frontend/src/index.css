@@ -36,6 +36,28 @@
   --danger: #ff9b8f;
 }
 
+/* React Flow follows the same roles. */
+.react-flow {
+  --xy-background-color: var(--canvas);
+  --xy-background-pattern-color: var(--line);
+  --xy-edge-stroke: var(--muted);
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-connectionline-stroke: var(--accent);
+  --xy-handle-background-color: var(--muted);
+  --xy-handle-border-color: var(--surface);
+  --xy-controls-button-background-color: var(--surface);
+  --xy-controls-button-background-color-hover: var(--canvas);
+  --xy-controls-button-color: var(--ink);
+  --xy-controls-button-color-hover: var(--accent);
+  --xy-controls-button-border-color: var(--line);
+  --xy-attribution-background-color: transparent;
+}
+
+.react-flow__handle {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
 @layer base {
   body {
     @apply bg-canvas text-ink antialiased;

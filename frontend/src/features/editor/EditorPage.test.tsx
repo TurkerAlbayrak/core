@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 
 import { me, openApp, SIGNED_IN } from "../../test/app";
 import { NODE_TYPES } from "../../test/catalog";
+import { FakeSocket } from "../../test/live";
 import { failure, type Handlers, membership, ok } from "../../test/server";
 
 const LIST = "/api/v1/workspaces/id-ops/workflows";
@@ -187,4 +188,129 @@ test("a viewer can look but not edit", async () => {
   expect(settings().getByLabelText(/^Url/)).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Kaydet" })).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Adımlar" })).not.toBeInTheDocument();
+});
+
+const RUNS = "/api/v1/workspaces/id-ops/executions";
+
+const execution = (status: string, version = "v1") => ({
+  id: "e1",
+  workflow_id: "w1",
+  workflow_version_id: version,
+  status,
+  trigger_type: "manual",
+  input: {},
+  error: status === "failed" ? { node_id: "call", message: "HTTP 500" } : null,
+  created_by: "ada",
+  created_at: "2026-12-28T09:00:00Z",
+  started_at: "2026-12-28T09:00:00Z",
+  finished_at: status === "running" ? null : "2026-12-28T09:00:02Z",
+});
+
+const nodeRun = (nodeId: string, status: string, attempt = 1, data = {}) => ({
+  id: `${nodeId}-${attempt}`,
+  node_id: nodeId,
+  attempt,
+  status,
+  error: status === "failed" ? { message: `attempt ${attempt} failed` } : null,
+  worker_id: null,
+  scheduled_at: null,
+  started_at: "2026-12-28T09:00:00Z",
+  finished_at: status === "running" ? null : "2026-12-28T09:00:01Z",
+  ...data,
+});
+
+const card = (name: string) =>
+  within(
+    screen
+      .getAllByText(name)
+      .map((element) => element.closest<HTMLElement>(".react-flow__node"))
+      .find((element) => element !== null) ?? document.body,
+  );
+
+test("a run is started with its input and followed live", async () => {
+  let status = "running";
+  const { user, requests, router } = await openApp("/w/ops/workflows/w1", {
+    ...server(),
+    [`POST ${LIST}/w1/execute`]: () => ok(execution("pending"), 202),
+    [`GET ${RUNS}/e1`]: () => ok(execution(status)),
+    [`GET ${RUNS}/e1/nodes`]: () => ok([nodeRun("start", "succeeded"), nodeRun("call", status)]),
+  });
+
+  await user.click(await screen.findByRole("button", { name: "Girdi" }));
+  const input = screen.getByLabelText(/JSON nesnesi/);
+  await user.type(input, "[[1]");
+  await user.click(screen.getByRole("button", { name: "Çalıştır" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("geçerli bir JSON nesnesi değil");
+
+  await user.clear(input);
+  await user.type(input, '{{"order": 7}');
+  await user.click(screen.getByRole("button", { name: "Çalıştır" }));
+
+  expect(await screen.findByText("Çalışıyor")).toBeVisible();
+  expect(router.state.location.search).toBe("?run=e1");
+  const request = requests.find((r) => r.url.endsWith("/execute"));
+  expect(await request?.json()).toEqual({ input: { order: 7 } });
+  expect(card("Call").getByLabelText("Çalışıyor")).toBeInTheDocument();
+
+  status = "succeeded";
+  FakeSocket.last.receive({ type: "execution.succeeded", execution_id: "e1", workflow_id: "w1" });
+  await card("Call").findByLabelText("Başarılı");
+  expect(screen.queryByRole("button", { name: "İptal et" })).not.toBeInTheDocument();
+});
+
+test("the data of each attempt of a step can be read", async () => {
+  const { user } = await openApp("/w/ops/workflows/w1?run=e1", {
+    ...server("viewer"),
+    [`GET ${RUNS}/e1`]: () => ok(execution("succeeded", "v0")),
+    [`GET ${RUNS}/e1/nodes`]: () =>
+      ok([
+        nodeRun("start", "succeeded"),
+        nodeRun("call", "failed"),
+        nodeRun("call", "succeeded", 2),
+      ]),
+    [`GET ${RUNS}/e1/nodes/call`]: () =>
+      ok([
+        nodeRun("call", "failed", 1, {
+          input: { items: [{ order: 7 }], config: {} },
+          output: null,
+        }),
+        nodeRun("call", "succeeded", 2, {
+          input: { items: [{ order: 7 }], config: {} },
+          output: { ports: { main: [{ total: 42 }] }, metadata: {} },
+        }),
+      ]),
+  });
+  expect(await screen.findByText(/başka bir sürümüne ait/)).toBeVisible();
+  await openSettings(user, "Call");
+
+  expect(await screen.findByRole("region", { name: "Çıktı" })).toHaveTextContent('"total": 42');
+  expect(screen.getByRole("region", { name: "Girdi" })).toHaveTextContent('"order": 7');
+
+  await user.selectOptions(screen.getByLabelText("Deneme"), "1");
+  expect(screen.getByText("attempt 1 failed")).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Çıktı" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Ayarlar" }));
+  expect(settings().getByLabelText(/^Url/)).toBeDisabled();
+});
+
+test("a run can be cancelled and closed without losing edits", async () => {
+  let status = "running";
+  const { user, router } = await openApp("/w/ops/workflows/w1?run=e1", {
+    ...server(),
+    [`GET ${RUNS}/e1`]: () => ok(execution(status)),
+    [`GET ${RUNS}/e1/nodes`]: () => ok([nodeRun("start", status)]),
+    [`POST ${RUNS}/e1/cancel`]: () => {
+      status = "cancelled";
+      return ok(execution(status));
+    },
+  });
+  await user.click(await screen.findByRole("button", { name: "İptal et" }));
+  expect(await screen.findByText("İptal edildi")).toBeVisible();
+
+  await user.type(screen.getByLabelText("İş akışı adı"), "!");
+  expect(screen.getByRole("button", { name: "Çalıştır" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Çalıştırmayı kapat" }));
+  expect(router.state.location.search).toBe("");
+  expect(screen.getByLabelText("İş akışı adı")).toHaveValue("Orders!");
 });

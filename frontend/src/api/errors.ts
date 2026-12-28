@@ -46,6 +46,8 @@ const MESSAGES: Record<string, string> = {
   "workspace.not_found": "Workspace bulunamadı.",
   "workflow.not_found": "İş akışı bulunamadı.",
   "workflow.version_conflict": "Bu iş akışını siz düzenlerken başkası kaydetti.",
+  "execution.not_found": "Çalıştırma bulunamadı.",
+  "execution.finished": "Çalıştırma zaten bitmiş.",
   "request.validation_failed": "Bazı alanlar geçersiz.",
 };
 

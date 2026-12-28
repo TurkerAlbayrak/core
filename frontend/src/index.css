@@ -10,6 +10,8 @@
   --color-accent: var(--accent);
   --color-on-accent: var(--on-accent);
   --color-danger: var(--danger);
+  --color-success: var(--success);
+  --color-failure: var(--failure);
 }
 
 :root {
@@ -22,6 +24,9 @@
   --accent: #0f766e;
   --on-accent: #ffffff;
   --danger: #b42318;
+  /* Outcomes as marks (icons, bars), checked for colour blindness; never the only sign. */
+  --success: #00875a;
+  --failure: #c8321f;
 }
 
 :root[data-theme="dark"] {
@@ -34,6 +39,8 @@
   --accent: #2dd4bf;
   --on-accent: #06302c;
   --danger: #ff9b8f;
+  --success: #1fa971;
+  --failure: #e5533d;
 }
 
 /* React Flow follows the same roles. */
@@ -56,6 +63,12 @@
 .react-flow__handle {
   width: 0.75rem;
   height: 0.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .react-flow__edge.animated path {
+    animation: none;
+  }
 }
 
 @layer base {

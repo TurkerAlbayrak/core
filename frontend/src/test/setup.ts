@@ -3,6 +3,8 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 
+import { FakeSocket } from "./live";
+
 // jsdom has no matchMedia.
 vi.stubGlobal("matchMedia", (query: string) => ({
   matches: false,
@@ -19,7 +21,10 @@ globalThis.ResizeObserver = class {
   disconnect = () => undefined;
 };
 
+globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+
 afterEach(() => {
+  FakeSocket.opened = [];
   cleanup();
   localStorage.clear();
 });

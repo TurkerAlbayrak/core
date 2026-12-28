@@ -9,7 +9,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
     // The API is served from the same origin, so the refresh cookie works and CORS is not needed.
-    proxy: { "/api": API_URL },
+    proxy: { "/api": { target: API_URL, ws: true } },
   },
   test: {
     environment: "jsdom",

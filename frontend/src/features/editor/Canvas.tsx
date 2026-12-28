@@ -8,11 +8,12 @@ import {
   ReactFlow,
   useReactFlow,
 } from "@xyflow/react";
-import { type DragEvent, useEffect, useRef, useState } from "react";
+import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import type { NodeType } from "../workflows/queries";
 import { COLUMN, connectionProblem, ROW } from "./definition";
 import { DRAG_TYPE, Palette } from "./Palette";
+import { useShownRun, withFlow } from "./run";
 import { StepCard } from "./StepCard";
 import { useEditor, useEditorStore } from "./store";
 
@@ -30,6 +31,8 @@ export function Canvas() {
   const nodes = useEditor((state) => state.nodes);
   const edges = useEditor((state) => state.edges);
   const readOnly = useEditor((state) => state.readOnly);
+  const shown = useShownRun();
+  const flowing = useMemo(() => withFlow(edges, shown), [edges, shown]);
   const { changeNodes, changeEdges, connect, addNode } = store.getState();
   const { screenToFlowPosition, setCenter, getZoom } = useReactFlow();
   const area = useRef<HTMLDivElement>(null);
@@ -105,7 +108,7 @@ export function Canvas() {
       >
         <ReactFlow
           nodes={nodes}
-          edges={edges}
+          edges={flowing}
           nodeTypes={NODE_TYPES}
           onNodesChange={changeNodes}
           onEdgesChange={changeEdges}

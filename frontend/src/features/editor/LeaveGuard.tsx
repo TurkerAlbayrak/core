@@ -7,7 +7,9 @@ import { snapshot, useEditorStore } from "./store";
 /** Asks before unsaved changes are left behind, inside the app and when the tab closes. */
 export function LeaveGuard() {
   const store = useEditorStore();
-  const blocker = useBlocker(() => {
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    // Showing or closing a run changes only the query string and keeps the editor.
+    if (currentLocation.pathname === nextLocation.pathname) return false;
     const state = store.getState();
     return snapshot(state) !== state.saved;
   });

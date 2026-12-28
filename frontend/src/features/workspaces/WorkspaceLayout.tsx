@@ -4,6 +4,7 @@ import { Link, NavLink, Outlet, useOutletContext, useParams } from "react-router
 import { Notice } from "../../components/Notice";
 import { ThemeToggle } from "../../components/ThemeToggle";
 import { SignOutButton } from "../auth/SignOutButton";
+import { useLiveUpdates } from "../executions/useLiveUpdates";
 import { rememberWorkspace } from "./lastWorkspace";
 import { useLoadedMe } from "./MeGate";
 import type { Membership } from "./queries";
@@ -18,6 +19,8 @@ export function WorkspaceLayout() {
   const me = useLoadedMe();
   const membership = me.memberships.find(({ workspace }) => workspace.slug === slug);
   const found = membership?.workspace.slug;
+
+  useLiveUpdates(membership?.workspace.id);
 
   useEffect(() => {
     if (found) rememberWorkspace(found);

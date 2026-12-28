@@ -1,9 +1,11 @@
 import { Handle, type NodeProps, Position, useUpdateNodeInternals } from "@xyflow/react";
 import { useEffect, useRef } from "react";
 
+import { StatusIcon } from "../executions/StatusIcon";
 import { CATEGORY_NAMES } from "./categories";
 import type { StepNode } from "./definition";
 import { inputPorts, outputPorts, type Port } from "./ports";
+import { useShownRun } from "./run";
 import { useEditor } from "./store";
 import { useProblems } from "./useProblems";
 
@@ -14,6 +16,7 @@ const HEADER = 56;
 export function StepCard({ id, data: { spec }, selected }: NodeProps<StepNode>) {
   const type = useEditor((state) => state.catalog.get(spec.type));
   const invalid = useProblems().some((problem) => problem.nodeId === id);
+  const status = useShownRun()?.latest.get(id)?.status;
   const inputs = inputPorts(type);
   const outputs = outputPorts(type, spec.config);
   const rows = Math.max(
@@ -32,16 +35,20 @@ export function StepCard({ id, data: { spec }, selected }: NodeProps<StepNode>) 
     updateInternals(id);
   }, [id, handles, updateInternals]);
 
-  const border = invalid ? "border-danger" : selected ? "border-accent" : "border-line";
+  const active = selected || status === "running";
+  const border = invalid ? "border-danger" : active ? "border-accent" : "border-line";
   return (
     <div
-      className={`w-52 rounded-md border bg-surface text-ink ${border} ${selected ? "ring-2 ring-accent" : ""}`}
+      className={`w-52 rounded-md border bg-surface text-ink ${border} ${selected ? "ring-2 ring-accent" : ""} ${status === "skipped" ? "opacity-60" : ""}`}
     >
-      <div className="grid content-center px-3" style={{ height: HEADER }}>
-        <p className="truncate text-sm font-medium">{spec.name ?? type?.title ?? spec.type}</p>
-        <p className="truncate text-xs text-muted">
-          {type ? CATEGORY_NAMES[type.category] : "Bilinmeyen tür"} · {id}
-        </p>
+      <div className="flex items-center gap-2 px-3" style={{ height: HEADER }}>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium">{spec.name ?? type?.title ?? spec.type}</p>
+          <p className="truncate text-xs text-muted">
+            {type ? CATEGORY_NAMES[type.category] : "Bilinmeyen tür"} · {id}
+          </p>
+        </div>
+        {status && <StatusIcon status={status} />}
       </div>
       {rows > 0 && <div className="border-t border-line" style={{ height: rows * ROW }} />}
       <Ports ports={inputs} side="in" />

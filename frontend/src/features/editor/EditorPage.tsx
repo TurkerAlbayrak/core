@@ -11,12 +11,15 @@ import {
   useWorkflow,
   type WorkflowDetail,
 } from "../workflows/queries";
+import { useRun } from "../executions/queries";
 import { canEditWorkflows } from "../workspaces/roles";
 import { useWorkspace } from "../workspaces/WorkspaceLayout";
 import { Canvas } from "./Canvas";
 import { type Definition, EMPTY_DEFINITION } from "./definition";
 import { LeaveGuard } from "./LeaveGuard";
 import { findProblems, type Problem, rejectedProblems } from "./problems";
+import { RunContext, shownRun } from "./run";
+import { RunBar, useRunId } from "./RunBar";
 import { StepPanel } from "./StepPanel";
 import {
   createEditorStore,
@@ -123,6 +126,9 @@ function Workbench({ reload }: { reload: (() => void) | undefined }) {
   const navigate = useNavigate();
   const save = useSaveWorkflow(workspace.id);
   const problems = useCurrentProblems();
+  const [runId] = useRunId();
+  const run = useRun(workspace.id, runId);
+  const shown = useMemo(() => (run.data ? shownRun(run.data) : null), [run.data]);
   const creating = save.isPending && save.variables.workflowId === null;
 
   const submit = () => {
@@ -154,17 +160,20 @@ function Workbench({ reload }: { reload: (() => void) | undefined }) {
 
   return (
     <ProblemsContext value={problems}>
-      {/* Creating ends on the page of the new workflow, so edits made meanwhile would be lost. */}
-      <div className="flex h-dvh flex-col" inert={creating}>
-        <LeaveGuard />
-        <Toolbar saving={save.isPending} onSave={submit} />
-        <SaveError error={save.error} reload={reload} />
-        <ProblemList />
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-          <Canvas />
-          <StepPanel />
+      <RunContext value={shown}>
+        {/* Creating ends on the page of the new workflow, so edits made meanwhile would be lost. */}
+        <div className="flex h-dvh flex-col" inert={creating}>
+          <LeaveGuard />
+          <Toolbar saving={save.isPending} onSave={submit} />
+          <SaveError error={save.error} reload={reload} />
+          <RunBar run={run.data} error={run.error} />
+          <ProblemList />
+          <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+            <Canvas />
+            <StepPanel />
+          </div>
         </div>
-      </div>
+      </RunContext>
     </ProblemsContext>
   );
 }

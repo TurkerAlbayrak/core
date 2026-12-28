@@ -60,6 +60,9 @@ class InProcessDispatcher:
         """Wait until every execution started here has nothing left to run."""
         while pending := [t for group in self._running.values() for t in group]:
             await asyncio.gather(*pending, return_exceptions=True)
+            # Tasks forget themselves in a callback. Waiting for tasks that are all done does
+            # not let the event loop run it, and this loop would never end.
+            await asyncio.sleep(0)
 
     async def aclose(self) -> None:
         """Stop delays and running nodes, then let open transactions finish."""

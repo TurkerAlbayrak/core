@@ -124,6 +124,9 @@ class Consumer:
         """Wait until every message being handled is done; none starts after :meth:`stop`."""
         while self._running:
             await asyncio.gather(*self._running, return_exceptions=True)
+            # Tasks forget themselves in a callback. Waiting for tasks that are all done does
+            # not let the event loop run it, and this loop would never end.
+            await asyncio.sleep(0)
 
     async def _read(self, free: int) -> list[Delivery]:
         order = self.streams

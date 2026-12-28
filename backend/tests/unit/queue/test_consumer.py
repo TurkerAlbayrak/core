@@ -385,3 +385,20 @@ async def test_recovery_leaves_messages_this_consumer_is_handling() -> None:
     await consumer.drain()
     assert queue.claims == [("s", [])] * len(queue.claims)  # passes ran, took nothing
     assert queue.claims
+
+
+async def test_draining_right_after_the_last_message_ends() -> None:
+    # Whoever the handler wakes up runs before the consumer has forgotten its task.
+    handled = asyncio.Event()
+
+    async def handler(delivery: Delivery) -> None:
+        handled.set()
+
+    queue = MemoryQueue()
+    consumer = make(queue, handler)
+    consumer._spawn(queue.add("s", {}))
+    await handled.wait()
+
+    await consumer.drain()  # used to spin forever without letting the loop run
+
+    assert not consumer._running

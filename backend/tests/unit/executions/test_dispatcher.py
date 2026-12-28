@@ -103,3 +103,19 @@ async def test_closing_stops_a_retry_delay() -> None:
     await asyncio.wait_for(dispatcher.aclose(), timeout=1)
 
     assert fake.finished == []
+
+
+async def test_draining_right_after_the_last_step_ends() -> None:
+    # Whoever the last step wakes up runs before the dispatcher has forgotten its task.
+    dispatcher, _ = make()
+    last_step = asyncio.Event()
+
+    async def step() -> None:
+        last_step.set()
+
+    dispatcher._spawn(EXECUTION, step())
+    await last_step.wait()
+
+    await dispatcher.drain()  # used to spin forever without letting the loop run
+
+    assert dispatcher._running == {}

@@ -17,6 +17,7 @@ from flowcore.core.db import create_engine, create_sessionmaker
 from flowcore.core.logging import configure_logging, get_logger
 from flowcore.core.process import process_name
 from flowcore.core.redis import create_redis
+from flowcore.modules.events.bus import EventPublisher
 from flowcore.modules.executions.messages import QUEUE_BLOCK_MS, Streams
 from flowcore.modules.executions.orchestrator import Orchestrator
 from flowcore.modules.executions.worker import Worker, WorkerPool
@@ -35,7 +36,11 @@ async def serve(settings: Settings, stop: asyncio.Event) -> None:
         settings.redis_url, timeout_seconds=timeout, blocking_read_seconds=QUEUE_BLOCK_MS / 1000
     )
     worker = Worker(
-        Orchestrator(create_sessionmaker(engine), get_registry()),
+        Orchestrator(
+            create_sessionmaker(engine),
+            get_registry(),
+            EventPublisher(redis, prefix=settings.queue_prefix),
+        ),
         RedisStreamsQueue(redis),
         worker_id=process_name(),
         registry=WorkerRegistry(redis, prefix=settings.queue_prefix),

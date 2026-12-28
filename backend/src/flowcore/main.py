@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from functools import partial
 
 from fastapi import FastAPI
@@ -16,6 +16,8 @@ from flowcore.core.middleware import RequestIdMiddleware
 from flowcore.core.process import process_name
 from flowcore.core.redis import create_redis, ping_redis
 from flowcore.modules.auth.router import router as auth_router
+from flowcore.modules.events.bus import EventHub, EventPublisher
+from flowcore.modules.events.router import router as live_router
 from flowcore.modules.executions.dispatcher import InProcessDispatcher
 from flowcore.modules.executions.messages import QUEUE_BLOCK_MS, Streams
 from flowcore.modules.executions.orchestrator import Orchestrator
@@ -49,7 +51,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         "database": partial(ping_database, engine),
         "redis": partial(ping_redis, redis),
     }
-    orchestrator = Orchestrator(app.state.sessionmaker, get_registry())
+    app.state.event_hub = EventHub(redis, prefix=settings.queue_prefix)
+    orchestrator = Orchestrator(
+        app.state.sessionmaker,
+        get_registry(),
+        EventPublisher(redis, prefix=settings.queue_prefix),
+    )
     logger.info(
         "startup",
         version=__version__,
@@ -59,6 +66,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async with AsyncExitStack() as stack:
         stack.push_async_callback(engine.dispose)
         stack.push_async_callback(redis.aclose)
+        listening = asyncio.create_task(app.state.event_hub.run())
+        stack.push_async_callback(_cancel, listening)
         if settings.execution_mode is ExecutionMode.QUEUE:
             # Its own client: blocking reads must not hold up readiness pings.
             queue_redis = create_redis(
@@ -84,6 +93,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.dispatcher = in_process
         yield
     logger.info("shutdown")
+
+
+async def _cancel(task: asyncio.Task[None]) -> None:
+    task.cancel()
+    with suppress(asyncio.CancelledError):
+        await task
 
 
 async def _stop_consuming(dispatcher: QueueDispatcher, consuming: asyncio.Task[None]) -> None:
@@ -112,6 +127,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(hooks_router)
     app.include_router(events_router)
     app.include_router(system_router)
+    app.include_router(live_router)
     return app
 
 

@@ -8,16 +8,19 @@ so outcomes may arrive in any order, late (after a cancel) or twice.
 """
 
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import AsyncIterator, Collection, Mapping
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from flowcore.core.errors import ConflictError, UnprocessableError
 from flowcore.core.logging import get_logger
+from flowcore.modules.events.bus import EventPublisher
 from flowcore.modules.executions import planner, repository
 from flowcore.modules.executions.dag import CompiledDag, DagCache, InvalidWorkflowError
 from flowcore.modules.executions.data import ExecutionContext, NodeInput, prepare_input
+from flowcore.modules.executions.live import StatusChanges
 from flowcore.modules.executions.models import (
     DeadLetter,
     DeadLetterReason,
@@ -53,14 +56,31 @@ def _now() -> datetime:
 
 
 class Orchestrator:
-    def __init__(self, sessions: async_sessionmaker[AsyncSession], registry: NodeRegistry) -> None:
+    def __init__(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        registry: NodeRegistry,
+        events: EventPublisher | None = None,
+    ) -> None:
         self._sessions = sessions
         self.registry = registry
+        self._events = events
         self._dags = DagCache(registry)
+
+    @asynccontextmanager
+    async def _transaction(self) -> AsyncIterator[AsyncSession]:
+        """One transaction; its status changes are announced once it has committed."""
+        async with self._sessions() as session:
+            changes = StatusChanges(session)
+            async with session.begin():
+                yield session
+        if self._events is not None:
+            for workspace_id, events in changes.events().items():
+                await self._events.publish(workspace_id, events)
 
     async def start(self, execution_id: uuid.UUID) -> list[Task]:
         """Move a pending execution to running and queue its trigger."""
-        async with self._sessions() as session, session.begin():
+        async with self._transaction() as session:
             execution = await repository.lock_execution(session, execution_id)
             if execution is None or execution.status is not ExecutionStatus.PENDING:
                 return []  # cancelled before it started, or started twice
@@ -94,7 +114,7 @@ class Orchestrator:
         a run that is still ``running`` starts again, on this worker, as the same
         attempt. Without it, a running node run means a duplicate delivery.
         """
-        async with self._sessions() as session, session.begin():
+        async with self._transaction() as session:
             execution = await repository.lock_execution(session, task.execution_id)
             if execution is None or execution.status in EXECUTION_TERMINAL:
                 return None
@@ -127,7 +147,7 @@ class Orchestrator:
 
     async def complete(self, task: Task, outcome: TaskOutcome) -> list[Task]:
         """Record a task's outcome, then retry it, fail the execution or move on."""
-        async with self._sessions() as session, session.begin():
+        async with self._transaction() as session:
             execution = await repository.lock_execution(session, task.execution_id)
             if execution is None or execution.status in EXECUTION_TERMINAL:
                 return []  # e.g. cancelled while the node ran: the result is ignored
@@ -183,7 +203,7 @@ class Orchestrator:
         with node runs nobody was told about. Retrying it once more returns the tasks of
         its queued node runs, to publish them again; :meth:`begin` ignores a duplicate.
         """
-        async with self._sessions() as session, session.begin():
+        async with self._transaction() as session:
             execution = await repository.lock_execution(session, execution_id)
             if execution is not None and execution.status is ExecutionStatus.RUNNING:
                 queued = await self._queued_tasks(session, execution)
@@ -236,7 +256,7 @@ class Orchestrator:
 
         Their ``scheduled_at`` moves to now, so they are not stale again at once.
         """
-        async with self._sessions() as session, session.begin():
+        async with self._transaction() as session:
             execution = await repository.lock_execution(session, execution_id)
             if execution is None or execution.status is not ExecutionStatus.RUNNING:
                 return []
@@ -258,7 +278,7 @@ class Orchestrator:
 
     async def cancel(self, execution_id: uuid.UUID) -> bool:
         """Cancel an unfinished execution and every unfinished node run; ``False`` if finished."""
-        async with self._sessions() as session, session.begin():
+        async with self._transaction() as session:
             execution = await repository.lock_execution(session, execution_id)
             if execution is None or execution.status in EXECUTION_TERMINAL:
                 return False
@@ -280,7 +300,7 @@ class Orchestrator:
         database is still reachable; the failed step's changes were rolled back. Does
         nothing if the execution has finished meanwhile.
         """
-        async with self._sessions() as session, session.begin():
+        async with self._transaction() as session:
             execution = await repository.lock_execution(session, execution_id)
             if execution is None or execution.status in EXECUTION_TERMINAL:
                 return

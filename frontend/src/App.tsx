@@ -8,12 +8,12 @@ import { RequireSignedOut, RequireSignIn, SessionGate } from "./features/auth/gu
 import { LoginPage } from "./features/auth/LoginPage";
 import { RegisterPage } from "./features/auth/RegisterPage";
 import { useSession } from "./features/auth/useSession";
+import { DashboardPage } from "./features/dashboard/DashboardPage";
 import { EditWorkflowPage, NewWorkflowPage } from "./features/editor/EditorPage";
 import { WorkflowsPage } from "./features/workflows/WorkflowsPage";
 import { HomeRedirect } from "./features/workspaces/HomeRedirect";
 import { MeGate } from "./features/workspaces/MeGate";
 import { NewWorkspacePage } from "./features/workspaces/NewWorkspacePage";
-import { OverviewPage } from "./features/workspaces/OverviewPage";
 import { WorkspaceLayout } from "./features/workspaces/WorkspaceLayout";
 
 function createQueryClient(): QueryClient {
@@ -43,7 +43,7 @@ function Pages() {
               <Route index element={<HomeRedirect />} />
               <Route path="workspaces/new" element={<NewWorkspacePage />} />
               <Route path="w/:slug" element={<WorkspaceLayout />}>
-                <Route index element={<OverviewPage />} />
+                <Route index element={<DashboardPage />} />
                 <Route path="workflows" element={<WorkflowsPage />} />
                 <Route path="workflows/new" element={<NewWorkflowPage />} />
                 <Route path="workflows/:workflowId" element={<EditWorkflowPage />} />

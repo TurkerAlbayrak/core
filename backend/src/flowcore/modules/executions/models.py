@@ -63,6 +63,8 @@ class Execution(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         # UUIDv7 ids are time-ordered: these indexes serve newest-first listings.
         Index("ix_executions_workspace_id_id", "workspace_id", "id"),
         Index("ix_executions_workflow_id_id", "workflow_id", "id"),
+        # Figures of a period (modules/insights).
+        Index("ix_executions_workspace_id_created_at", "workspace_id", "created_at"),
         # NULL keys never collide, so only executions that send a key are deduplicated.
         UniqueConstraint("workspace_id", "idempotency_key"),
         # The version must belong to the workflow the execution is listed under.

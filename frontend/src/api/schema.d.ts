@@ -215,6 +215,26 @@ export interface paths {
         patch: operations["update_workspace_api_v1_workspaces__workspace_id__patch"];
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Activity
+         * @description The latest executions and saved workflow versions, newest first.
+         */
+        get: operations["list_activity_api_v1_workspaces__workspace_id__activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/api-keys": {
         parameters: {
             query?: never;
@@ -495,6 +515,26 @@ export interface paths {
         head?: never;
         /** Change Member Role */
         patch: operations["change_member_role_api_v1_workspaces__workspace_id__members__user_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/stats/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Overview
+         * @description Workflow and execution figures of the last ``days`` days, today included.
+         */
+        get: operations["get_overview_api_v1_workspaces__workspace_id__stats_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/workspaces/{workspace_id}/workflows": {
@@ -829,6 +869,18 @@ export interface components {
             revoked_at: string | null;
             role: components["schemas"]["WorkspaceRole"];
         };
+        /** DayCounts */
+        DayCounts: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Failed */
+            failed: number;
+            /** Succeeded */
+            succeeded: number;
+        };
         /** DeadLetterOut */
         DeadLetterOut: {
             /**
@@ -925,6 +977,11 @@ export interface components {
             data: components["schemas"]["NodeTypeOut"];
             meta?: components["schemas"]["Meta"];
         };
+        /** Envelope[OverviewOut] */
+        Envelope_OverviewOut_: {
+            data: components["schemas"]["OverviewOut"];
+            meta?: components["schemas"]["Meta"];
+        };
         /** Envelope[QueuesOut] */
         Envelope_QueuesOut_: {
             data: components["schemas"]["QueuesOut"];
@@ -973,6 +1030,12 @@ export interface components {
         /** Envelope[WorkspaceOut] */
         Envelope_WorkspaceOut_: {
             data: components["schemas"]["WorkspaceOut"];
+            meta?: components["schemas"]["Meta"];
+        };
+        /** Envelope[list[Annotated[Union[ExecutionActivity, VersionActivity], FieldInfo(annotation=NoneType, required=True, discriminator='kind')]]] */
+        Envelope_list_Annotated_Union_ExecutionActivity__VersionActivity___FieldInfo_annotation_NoneType__required_True__discriminator__kind_____: {
+            /** Data */
+            data: (components["schemas"]["ExecutionActivity"] | components["schemas"]["VersionActivity"])[];
             meta?: components["schemas"]["Meta"];
         };
         /** Envelope[list[ApiKeyOut]] */
@@ -1086,6 +1149,61 @@ export interface components {
             input?: {
                 [key: string]: unknown;
             };
+        };
+        /** ExecutionActivity */
+        ExecutionActivity: {
+            /** Actor */
+            actor: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Execution Id
+             * Format: uuid
+             */
+            execution_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "execution";
+            status: components["schemas"]["ExecutionStatus"];
+            trigger_type: components["schemas"]["TriggerType"];
+            /**
+             * Workflow Id
+             * Format: uuid
+             */
+            workflow_id: string;
+            /** Workflow Name */
+            workflow_name: string;
+        };
+        /**
+         * ExecutionCounts
+         * @description Executions created in the period, by where they stand now.
+         */
+        ExecutionCounts: {
+            /**
+             * Average Seconds
+             * @description Run time of succeeded executions
+             */
+            average_seconds: number | null;
+            /** Cancelled */
+            cancelled: number;
+            /** Failed */
+            failed: number;
+            /** Succeeded */
+            succeeded: number;
+            /**
+             * Success Rate
+             * @description succeeded / (succeeded + failed); null if neither happened
+             */
+            success_rate: number | null;
+            /** Total */
+            total: number;
+            /** Unfinished */
+            unfinished: number;
         };
         /** ExecutionOut */
         ExecutionOut: {
@@ -1346,6 +1464,18 @@ export interface components {
             /** Type */
             type: string;
         };
+        /** OverviewOut */
+        OverviewOut: {
+            /**
+             * Daily
+             * @description Every day of the period, oldest first
+             */
+            daily: components["schemas"]["DayCounts"][];
+            /** Days */
+            days: number;
+            executions: components["schemas"]["ExecutionCounts"];
+            workflows: components["schemas"]["WorkflowCounts"];
+        };
         /** QueuesOut */
         QueuesOut: {
             delayed: components["schemas"]["DelayedOut"];
@@ -1524,6 +1654,30 @@ export interface components {
             /** Valid */
             valid: boolean;
         };
+        /** VersionActivity */
+        VersionActivity: {
+            /** Actor */
+            actor: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "version";
+            /** Number */
+            number: number;
+            /**
+             * Workflow Id
+             * Format: uuid
+             */
+            workflow_id: string;
+            /** Workflow Name */
+            workflow_name: string;
+        };
         /** VersionOut */
         VersionOut: {
             /** Branch */
@@ -1673,6 +1827,16 @@ export interface components {
             status: "online" | "offline";
             /** Version */
             version: string | null;
+        };
+        /** WorkflowCounts */
+        WorkflowCounts: {
+            /**
+             * Active
+             * @description Started by their triggers
+             */
+            active: number;
+            /** Total */
+            total: number;
         };
         /** WorkflowCreate */
         WorkflowCreate: {
@@ -2370,6 +2534,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_WorkspaceOut_"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_activity_api_v1_workspaces__workspace_id__activity_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_list_Annotated_Union_ExecutionActivity__VersionActivity___FieldInfo_annotation_NoneType__required_True__discriminator__kind_____"];
                 };
             };
             /** @description Unprocessable Entity */
@@ -3096,6 +3302,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_MemberOut_"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_overview_api_v1_workspaces__workspace_id__stats_overview_get: {
+        parameters: {
+            query?: {
+                days?: number;
+                /** @description IANA name; decides where a day starts */
+                timezone?: string;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_OverviewOut_"];
                 };
             };
             /** @description Unprocessable Entity */

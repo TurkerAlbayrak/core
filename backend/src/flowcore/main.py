@@ -23,6 +23,7 @@ from flowcore.modules.executions.messages import QUEUE_BLOCK_MS, Streams
 from flowcore.modules.executions.orchestrator import Orchestrator
 from flowcore.modules.executions.queue_dispatcher import QueueDispatcher
 from flowcore.modules.executions.router import router as executions_router
+from flowcore.modules.insights.router import router as insights_router
 from flowcore.modules.monitoring.router import router as monitoring_router
 from flowcore.modules.nodes.registry import get_registry
 from flowcore.modules.nodes.router import router as nodes_router
@@ -127,6 +128,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(hooks_router)
     app.include_router(events_router)
     app.include_router(system_router)
+    app.include_router(insights_router)
     app.include_router(live_router)
     return app
 

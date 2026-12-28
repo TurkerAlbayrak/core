@@ -85,6 +85,7 @@ flowchart TB
 | Approvals | `modules/approvals` | Onay kayıtları, karar API'si | approvals |
 | Event Manager | `modules/events` | Execution olaylarını pub/sub ile yayma, WS'e iletme | — |
 | Monitoring | `modules/monitoring` | Prometheus metrikleri, worker/kuyruk durumu, intelligence | — |
+| Insights | `modules/insights` | Dashboard istatistikleri ve son aktiviteler (salt okunur) | — |
 | Notification | `modules/notifications` | E-posta bildirimleri (SMTP) | — |
 
 ## Dağıtım görünümü (docker compose)

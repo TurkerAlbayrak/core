@@ -135,13 +135,15 @@ sequenceDiagram
     participant R as Redis
     participant O as orchestrator
 
-    UI->>API: WS /ws (access token)
+    UI->>API: WS /ws, ilk mesajda access token
     API->>API: token + workspace üyeliği doğrula
-    API->>R: SUBSCRIBE fc:events:{workspace_id}
-    O->>R: PUBLISH node.running
+    API-->>UI: ready
+    Note over API,R: Her API süreci tek bağlantıyla PSUBSCRIBE fc:events:* dinler
+    O->>R: PUBLISH node.running (commit'ten sonra)
     R-->>API: event
     API-->>UI: event (JSON)
-    Note over UI: Bağlantı koparsa GET /executions/{id} ile tam durumu çeker
+    UI->>API: GET /executions/{id} ve /nodes
+    Note over UI: Bağlantı kopup geri gelince de tam durumu çeker
 ```
 
 ## Zaman aşımı ve hata sınırları

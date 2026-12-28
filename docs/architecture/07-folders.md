@@ -62,7 +62,8 @@ backend/
 │       ├── queue/           # base.py, redis_streams.py, delayed.py, dlq.py, outbox.py, lua/
 │       ├── worker/          # runner.py, heartbeat.py, executor.py
 │       ├── scheduler/       # leader.py, cron.py, jobs.py
-│       └── events/          # publisher.py, ws.py
+│       ├── events/          # bus.py (Redis Pub/Sub), router.py (WebSocket)
+│       └── insights/        # dashboard istatistikleri, son aktiviteler
 └── tests/
     ├── conftest.py
     ├── factories.py

@@ -152,6 +152,8 @@ Worker'lar ve kuyruklar tek bir workspace'e değil bütün sisteme aittir: bir w
 |---|---|---|
 | `WS /api/v1/workspaces/{ws}/ws` | İlk mesajda token; olay akışı ([02](02-communication.md#akış-4--canlı-izleme)) · istemci `subscribe {execution_id}` ile filtreler | 15 |
 
+Olaylar yalnızca neyin değiştiğini söyler (`execution.running`, `node.failed`, …), girdi ve çıktı taşımaz; istemci güncel durumu REST'ten okur. `resync` mesajı arada olay kaybolmuş olabileceğini bildirir. Sunucu bağlantıyı 4000 + HTTP durum koduyla kapatır: 4401 token geçersiz ya da süresi dolmuş, 4403 / 4404 workspace'e erişim yok. Erişim, bağlantı açıkken 30 saniyede bir yeniden denetlenir.
+
 ## Örnek
 
 ```http

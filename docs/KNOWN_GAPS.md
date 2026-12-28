@@ -17,4 +17,7 @@ Faz 1–3 sonu (Gün 12) itibarıyla çalışmayan ya da sınırlı çalışan k
 | Arayüz | Adım adları, açıklamaları ve form etiketleri node kataloğundan geldiği için İngilizce | Planlanmadı |
 | Arayüz | Çıkışları config'e bağlı tek node Switch olduğundan editör bu kuralı kendi içinde bilir; aynı özellikte bir eklenti node'unun çıkışları görünmez | Planlanmadı |
 | Arayüz | Workflow etkinleştirme, silme ve node başına retry / timeout ayarı editörde yok; mevcut değerler korunur | Planlanmadı |
+| Canlı izleme | Çıkarılan üye ya da süresi dolan token en fazla 30 saniye daha olay alabilir (yalnızca kimlik ve durum, veri değil) | Planlanmadı |
+| Canlı izleme | Kullanıcı başına WebSocket bağlantı sınırı yok | Gün 21 |
+| Arayüz | Geçmiş çalıştırmalar yalnızca dashboard'daki son aktivitelerden açılıyor; listesi ve başarısız olanı tekrar çalıştırma düğmesi yok | Gün 16 |
 | Test | Worker çökmesi süreç içinde canlandırılıyor; gerçek `docker kill` ile denenmedi | Final E2E (Gün 23) |

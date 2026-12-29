@@ -28,14 +28,21 @@ export function useLiveUpdates(workspaceId: string | undefined): void {
     const insights = batch<true>(INSIGHTS_MS, () =>
       client.invalidateQueries({ queryKey: insightsKey(workspaceId) }),
     );
+    const lists = batch<true>(INSIGHTS_MS, () =>
+      client.invalidateQueries({ queryKey: [...executionKey(workspaceId), "list"] }),
+    );
     const disconnect = connectLive(workspaceId, (event) => {
       executions.add(event?.execution_id);
-      if (!event || event.type.startsWith("execution.")) insights.add(true);
+      if (!event || event.type.startsWith("execution.")) {
+        insights.add(true);
+        lists.add(true);
+      }
     });
     return () => {
       disconnect();
       executions.cancel();
       insights.cancel();
+      lists.cancel();
     };
   }, [client, workspaceId]);
 }

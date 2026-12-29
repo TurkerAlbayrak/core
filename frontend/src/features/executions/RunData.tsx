@@ -2,8 +2,8 @@ import { useState } from "react";
 
 import { errorMessage } from "../../api/errors";
 import { formatDuration, secondsBetween } from "../../lib/format";
-import { type NodeRunDetail, useNodeAttempts } from "../executions/queries";
-import { StatusLabel } from "../executions/StatusIcon";
+import { type NodeRunDetail, useNodeAttempts } from "./queries";
+import { StatusLabel } from "./StatusIcon";
 import { useWorkspace } from "../workspaces/WorkspaceLayout";
 
 /** Longer data would freeze the page; the API still has all of it. */

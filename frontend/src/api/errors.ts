@@ -48,6 +48,10 @@ const MESSAGES: Record<string, string> = {
   "workflow.version_conflict": "Bu iş akışını siz düzenlerken başkası kaydetti.",
   "execution.not_found": "Çalıştırma bulunamadı.",
   "execution.finished": "Çalıştırma zaten bitmiş.",
+  "execution.not_finished": "Çalıştırma henüz bitmedi.",
+  "execution.not_retryable": "Yalnızca başarısız bir çalıştırma tekrar denenebilir.",
+  "execution.node_not_reached": "Bu adım o çalıştırmada hiç çalışmamış.",
+  "execution.different_workflows": "Yalnızca aynı iş akışının çalıştırmaları karşılaştırılabilir.",
   "request.validation_failed": "Bazı alanlar geçersiz.",
 };
 

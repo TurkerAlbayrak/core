@@ -49,6 +49,9 @@ export function WorkspaceLayout() {
           <NavLink to={`/w/${membership.workspace.slug}/workflows`} className={NAV_LINK}>
             İş akışları
           </NavLink>
+          <NavLink to={`/w/${membership.workspace.slug}/executions`} className={NAV_LINK}>
+            Çalıştırmalar
+          </NavLink>
         </nav>
         <div className="grid gap-2 md:mt-auto">
           <div className="px-1 text-sm">

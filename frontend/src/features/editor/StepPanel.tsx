@@ -5,7 +5,7 @@ import { Field } from "../../components/Field";
 import type { StepNode } from "./definition";
 import { ConfigForm } from "./form/ConfigForm";
 import { useShownRun } from "./run";
-import { RunData } from "./RunData";
+import { RunData } from "../executions/RunData";
 import { useEditor, useEditorStore } from "./store";
 import { useProblems } from "./useProblems";
 

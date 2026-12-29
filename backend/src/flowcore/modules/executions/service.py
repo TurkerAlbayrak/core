@@ -9,10 +9,11 @@ from typing import Any, Protocol
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from flowcore.core.errors import ConflictError, NotFoundError
+from flowcore.core.errors import ConflictError, NotFoundError, UnprocessableError
 from flowcore.core.logging import get_logger
 from flowcore.core.pagination import CursorParams, Page
 from flowcore.modules.executions import repository
+from flowcore.modules.executions.diff import NodeDiff, compare
 from flowcore.modules.executions.models import (
     DeadLetter,
     DeadLetterStatus,
@@ -182,6 +183,30 @@ async def list_node_runs(
     if not runs:
         raise NotFoundError("Node has not run in this execution", code="node_run.not_found")
     return runs
+
+
+async def workflow_names(
+    session: AsyncSession, executions: Collection[Execution]
+) -> dict[uuid.UUID, str]:
+    return await repository.workflow_names(session, {e.workflow_id for e in executions})
+
+
+async def diff_executions(
+    session: AsyncSession, access: Access, left_id: uuid.UUID, right_id: uuid.UUID
+) -> tuple[Execution, Execution, list[NodeDiff]]:
+    """Compare two executions of the same workflow, possibly of different versions."""
+    left = await get_execution(session, access, left_id)
+    right = await get_execution(session, access, right_id)
+    if left.workflow_id != right.workflow_id:
+        raise UnprocessableError(
+            "Only executions of the same workflow can be compared",
+            code="execution.different_workflows",
+        )
+    nodes = compare(
+        await repository.list_node_runs(session, left.id),
+        await repository.list_node_runs(session, right.id),
+    )
+    return left, right, nodes
 
 
 async def retry_execution(

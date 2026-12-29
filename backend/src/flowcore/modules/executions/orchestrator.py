@@ -92,8 +92,12 @@ class Orchestrator:
                 execution.error = {"kind": ErrorKind.USER, "message": str(exc)}
                 transition_execution(execution, ExecutionStatus.FAILED)
                 return []
+            # A replay was created with the results it reuses (replay.py); the rest runs.
+            replay = execution.parent_execution_id is not None
+            reused = await self._latest(session, execution.id) if replay else {}
             runs = {
-                node_id: NodeRun(
+                node_id: reused.get(node_id)
+                or NodeRun(
                     execution_id=execution.id,
                     node_id=node_id,
                     attempt=1,

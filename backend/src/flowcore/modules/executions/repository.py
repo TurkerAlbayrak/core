@@ -1,7 +1,7 @@
 """Database access for executions. Listing and lookup queries are scoped to a workspace."""
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
 
 from sqlalchemy import func, select, update
@@ -15,6 +15,7 @@ from flowcore.modules.executions.models import (
     NodeRun,
 )
 from flowcore.modules.executions.state import ExecutionStatus, NodeRunStatus
+from flowcore.modules.workflows.models import Workflow
 
 
 async def lock_execution(session: AsyncSession, execution_id: uuid.UUID) -> Execution | None:
@@ -90,6 +91,13 @@ async def list_executions(
     if status is not None:
         statement = statement.where(Execution.status == status)
     return await paginate(session, statement, key=Execution.id, params=params)
+
+
+async def workflow_names(
+    session: AsyncSession, workflow_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    statement = select(Workflow.id, Workflow.name).where(Workflow.id.in_(workflow_ids))
+    return {row.id: row.name for row in await session.execute(statement)}
 
 
 async def list_unstarted(

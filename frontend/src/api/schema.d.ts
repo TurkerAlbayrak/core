@@ -455,6 +455,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/executions/{execution_id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replay Execution
+         * @description Start a new execution from one node of a finished one, in the background.
+         *
+         *     It runs the same workflow version with the same input. Nodes that are not downstream
+         *     of ``node_id`` keep their earlier results. Replayed nodes repeat their side effects.
+         */
+        post: operations["replay_execution_api_v1_workspaces__workspace_id__executions__execution_id__replay_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/executions/{execution_id}/retry": {
         parameters: {
             query?: never;
@@ -472,6 +495,28 @@ export interface paths {
          *     Succeeded nodes keep their output unless they are listed in ``nodes``.
          */
         post: operations["retry_execution_api_v1_workspaces__workspace_id__executions__execution_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/executions/{left_id}/diff/{right_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Diff Executions
+         * @description Compare two executions of a workflow by the latest attempt of each node.
+         *
+         *     Says which parts differ, not how; read the data itself from ``/nodes/{node_id}``.
+         */
+        get: operations["diff_executions_api_v1_workspaces__workspace_id__executions__left_id__diff__right_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -952,6 +997,11 @@ export interface components {
             data: components["schemas"]["DeadLetterOut"];
             meta?: components["schemas"]["Meta"];
         };
+        /** Envelope[ExecutionDiffOut] */
+        Envelope_ExecutionDiffOut_: {
+            data: components["schemas"]["ExecutionDiffOut"];
+            meta?: components["schemas"]["Meta"];
+        };
         /** Envelope[ExecutionOut] */
         Envelope_ExecutionOut_: {
             data: components["schemas"]["ExecutionOut"];
@@ -1048,6 +1098,12 @@ export interface components {
         Envelope_list_DeadLetterOut__: {
             /** Data */
             data: components["schemas"]["DeadLetterOut"][];
+            meta?: components["schemas"]["Meta"];
+        };
+        /** Envelope[list[ExecutionListOut]] */
+        Envelope_list_ExecutionListOut__: {
+            /** Data */
+            data: components["schemas"]["ExecutionListOut"][];
             meta?: components["schemas"]["Meta"];
         };
         /** Envelope[list[ExecutionOut]] */
@@ -1205,6 +1261,61 @@ export interface components {
             /** Unfinished */
             unfinished: number;
         };
+        /** ExecutionDiffOut */
+        ExecutionDiffOut: {
+            left: components["schemas"]["ExecutionOut"];
+            /** Nodes */
+            nodes: components["schemas"]["NodeDiffOut"][];
+            right: components["schemas"]["ExecutionOut"];
+        };
+        /** ExecutionListOut */
+        ExecutionListOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string | null;
+            /** Error */
+            error: {
+                [key: string]: unknown;
+            } | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Input */
+            input: {
+                [key: string]: unknown;
+            };
+            /**
+             * Parent Execution Id
+             * @description The execution this one replays
+             */
+            parent_execution_id: string | null;
+            /** Replay From Node */
+            replay_from_node: string | null;
+            /** Started At */
+            started_at: string | null;
+            status: components["schemas"]["ExecutionStatus"];
+            trigger_type: components["schemas"]["TriggerType"];
+            /**
+             * Workflow Id
+             * Format: uuid
+             */
+            workflow_id: string;
+            /** Workflow Name */
+            workflow_name: string;
+            /**
+             * Workflow Version Id
+             * Format: uuid
+             */
+            workflow_version_id: string;
+        };
         /** ExecutionOut */
         ExecutionOut: {
             /**
@@ -1229,6 +1340,13 @@ export interface components {
             input: {
                 [key: string]: unknown;
             };
+            /**
+             * Parent Execution Id
+             * @description The execution this one replays
+             */
+            parent_execution_id: string | null;
+            /** Replay From Node */
+            replay_from_node: string | null;
             /** Started At */
             started_at: string | null;
             status: components["schemas"]["ExecutionStatus"];
@@ -1358,6 +1476,16 @@ export interface components {
          * @enum {string}
          */
         NodeCategory: "trigger" | "logic" | "data" | "integration";
+        /** NodeDiffOut */
+        NodeDiffOut: {
+            /** Changed */
+            changed: components["schemas"]["Part"][];
+            /** @description Latest attempt; null if the node has no run */
+            left: components["schemas"]["NodeSideOut"] | null;
+            /** Node Id */
+            node_id: string;
+            right: components["schemas"]["NodeSideOut"] | null;
+        };
         /** NodeRunDetailOut */
         NodeRunDetailOut: {
             /** Attempt */
@@ -1389,6 +1517,11 @@ export interface components {
             output: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Reused
+             * @description Copied from the replayed execution; its times are too
+             */
+            reused: boolean;
             /** Scheduled At */
             scheduled_at: string | null;
             /** Started At */
@@ -1414,6 +1547,11 @@ export interface components {
             id: string;
             /** Node Id */
             node_id: string;
+            /**
+             * Reused
+             * @description Copied from the replayed execution; its times are too
+             */
+            reused: boolean;
             /** Scheduled At */
             scheduled_at: string | null;
             /** Started At */
@@ -1427,6 +1565,16 @@ export interface components {
          * @enum {string}
          */
         NodeRunStatus: "pending" | "queued" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled";
+        /** NodeSideOut */
+        NodeSideOut: {
+            /** Attempt */
+            attempt: number;
+            /** Duration Seconds */
+            readonly duration_seconds: number | null;
+            /** Reused */
+            reused: boolean;
+            status: components["schemas"]["NodeRunStatus"];
+        };
         /** NodeTypeOut */
         NodeTypeOut: {
             category: components["schemas"]["NodeCategory"];
@@ -1476,6 +1624,11 @@ export interface components {
             executions: components["schemas"]["ExecutionCounts"];
             workflows: components["schemas"]["WorkflowCounts"];
         };
+        /**
+         * Part
+         * @enum {string}
+         */
+        Part: "status" | "input" | "output" | "error";
         /** QueuesOut */
         QueuesOut: {
             delayed: components["schemas"]["DelayedOut"];
@@ -1505,6 +1658,14 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /** ReplayRequest */
+        ReplayRequest: {
+            /**
+             * Node Id
+             * @description Runs again with everything downstream; the trigger runs the whole workflow
+             */
+            node_id: string;
         };
         /** RetryRequest */
         RetryRequest: {
@@ -2920,7 +3081,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Envelope_list_ExecutionOut__"];
+                    "application/json": components["schemas"]["Envelope_list_ExecutionListOut__"];
                 };
             };
             /** @description Unprocessable Entity */
@@ -3108,6 +3269,51 @@ export interface operations {
             };
         };
     };
+    replay_execution_api_v1_workspaces__workspace_id__executions__execution_id__replay_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                execution_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplayRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_ExecutionOut_"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     retry_execution_api_v1_workspaces__workspace_id__executions__execution_id__retry_post: {
         parameters: {
             query?: never;
@@ -3131,6 +3337,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_ExecutionOut_"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    diff_executions_api_v1_workspaces__workspace_id__executions__left_id__diff__right_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                left_id: string;
+                right_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_ExecutionDiffOut_"];
                 };
             };
             /** @description Unprocessable Entity */

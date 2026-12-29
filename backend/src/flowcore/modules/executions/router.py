@@ -7,14 +7,18 @@ from fastapi import APIRouter, Depends, Header, Path, Request, Response, status
 
 from flowcore.core.deps import CursorDep, SessionDep
 from flowcore.core.responses import Envelope, Meta
-from flowcore.modules.executions import service
+from flowcore.modules.executions import replay, service
 from flowcore.modules.executions.models import DeadLetterStatus
 from flowcore.modules.executions.schemas import (
     DeadLetterOut,
     ExecuteRequest,
+    ExecutionDiffOut,
+    ExecutionListOut,
     ExecutionOut,
+    NodeDiffOut,
     NodeRunDetailOut,
     NodeRunOut,
+    ReplayRequest,
     RetryRequest,
 )
 from flowcore.modules.executions.state import ExecutionStatus
@@ -80,13 +84,19 @@ async def list_executions(
     page: CursorDep,
     workflow_id: uuid.UUID | None = None,
     status: ExecutionStatus | None = None,
-) -> Envelope[list[ExecutionOut]]:
+) -> Envelope[list[ExecutionListOut]]:
     """Newest first."""
     result = await service.list_executions(
         session, access, page, workflow_id=workflow_id, status=status
     )
+    names = await service.workflow_names(session, result.items)
     return Envelope(
-        data=[ExecutionOut.model_validate(e) for e in result.items],
+        data=[
+            ExecutionListOut(
+                **ExecutionOut.model_validate(e).model_dump(), workflow_name=names[e.workflow_id]
+            )
+            for e in result.items
+        ],
         meta=Meta(next_cursor=result.next_cursor),
     )
 
@@ -133,6 +143,42 @@ async def retry_execution(
     nodes = body.nodes if body else []
     execution = await service.retry_execution(session, access, execution_id, nodes, dispatcher)
     return Envelope(data=ExecutionOut.model_validate(execution))
+
+
+@router.post("/executions/{execution_id}/replay", status_code=status.HTTP_202_ACCEPTED)
+async def replay_execution(
+    execution_id: uuid.UUID,
+    body: ReplayRequest,
+    access: CanRun,
+    session: SessionDep,
+    dispatcher: DispatcherDep,
+) -> Envelope[ExecutionOut]:
+    """Start a new execution from one node of a finished one, in the background.
+
+    It runs the same workflow version with the same input. Nodes that are not downstream
+    of ``node_id`` keep their earlier results. Replayed nodes repeat their side effects.
+    """
+    execution = await replay.create_replay(session, access, execution_id, body.node_id)
+    await dispatcher.submit(execution.id)
+    return Envelope(data=ExecutionOut.model_validate(execution))
+
+
+@router.get("/executions/{left_id}/diff/{right_id}")
+async def diff_executions(
+    left_id: uuid.UUID, right_id: uuid.UUID, access: CanRead, session: SessionDep
+) -> Envelope[ExecutionDiffOut]:
+    """Compare two executions of a workflow by the latest attempt of each node.
+
+    Says which parts differ, not how; read the data itself from ``/nodes/{node_id}``.
+    """
+    left, right, nodes = await service.diff_executions(session, access, left_id, right_id)
+    return Envelope(
+        data=ExecutionDiffOut(
+            left=ExecutionOut.model_validate(left),
+            right=ExecutionOut.model_validate(right),
+            nodes=[NodeDiffOut.model_validate(node) for node in nodes],
+        )
+    )
 
 
 @router.post("/executions/{execution_id}/cancel")

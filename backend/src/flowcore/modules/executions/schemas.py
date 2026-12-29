@@ -4,9 +4,10 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from flowcore.modules.executions.data import contains_nul
+from flowcore.modules.executions.diff import Part
 from flowcore.modules.executions.models import DeadLetterReason, DeadLetterStatus, TriggerType
 from flowcore.modules.executions.state import ExecutionStatus, NodeRunStatus
 
@@ -36,6 +37,14 @@ class RetryRequest(BaseModel):
     )
 
 
+class ReplayRequest(BaseModel):
+    node_id: str = Field(
+        min_length=1,
+        max_length=64,
+        description="Runs again with everything downstream; the trigger runs the whole workflow",
+    )
+
+
 class ExecutionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -46,10 +55,16 @@ class ExecutionOut(BaseModel):
     trigger_type: TriggerType
     input: dict[str, Any]
     error: dict[str, Any] | None
+    parent_execution_id: uuid.UUID | None = Field(description="The execution this one replays")
+    replay_from_node: str | None
     created_by: uuid.UUID | None
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+
+
+class ExecutionListOut(ExecutionOut):
+    workflow_name: str
 
 
 class NodeRunOut(BaseModel):
@@ -60,6 +75,7 @@ class NodeRunOut(BaseModel):
     attempt: int
     status: NodeRunStatus
     error: dict[str, Any] | None
+    reused: bool = Field(description="Copied from the replayed execution; its times are too")
     worker_id: str | None
     scheduled_at: datetime | None
     started_at: datetime | None
@@ -69,6 +85,40 @@ class NodeRunOut(BaseModel):
 class NodeRunDetailOut(NodeRunOut):
     input: dict[str, Any] | None = Field(description="Items received and the resolved config")
     output: dict[str, Any] | None = Field(description="Items per output port and metadata")
+
+
+class NodeSideOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    status: NodeRunStatus
+    attempt: int
+    reused: bool
+    started_at: datetime | None = Field(exclude=True)
+    finished_at: datetime | None = Field(exclude=True)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def duration_seconds(self) -> float | None:
+        if self.started_at is None or self.finished_at is None:
+            return None
+        return (self.finished_at - self.started_at).total_seconds()
+
+
+class NodeDiffOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    node_id: str
+    left: NodeSideOut | None = Field(description="Latest attempt; null if the node has no run")
+    right: NodeSideOut | None
+    changed: list[Part]
+
+
+class ExecutionDiffOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    left: ExecutionOut
+    right: ExecutionOut
+    nodes: list[NodeDiffOut]
 
 
 class DeadLetterOut(BaseModel):

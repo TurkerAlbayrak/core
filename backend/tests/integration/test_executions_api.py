@@ -365,3 +365,179 @@ async def test_unknown_node_is_not_found(
     response = await client.get(f"{base}/executions/{execution_id}/nodes/nope", headers=owner)
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "node_run.not_found"
+
+
+# start ─┬─ first ── second
+#        └─ parse (fails unless "raw" is JSON)
+BRANCHES = {
+    "nodes": [
+        {"id": "start", "type": "trigger.manual"},
+        {"id": "first", "type": "data.transform", "config": {"set": {"a": 1}}},
+        {
+            "id": "second",
+            "type": "data.transform",
+            "config": {"set": {"run": "{{ $execution.id }}", "a": "{{ $node.first.output.a }}"}},
+        },
+        {"id": "parse", "type": "data.json_parse", "config": {"field": "raw"}},
+    ],
+    "edges": [
+        {"from": "start", "to": "first"},
+        {"from": "first", "to": "second"},
+        {"from": "start", "to": "parse"},
+    ],
+}
+
+
+async def finished_run(
+    client: AsyncClient,
+    dispatcher: InProcessDispatcher,
+    base: str,
+    owner: dict[str, str],
+    raw: str = "{}",
+) -> str:
+    created = await client.post(
+        f"{base}/workflows", json={"name": "Branches", "definition": BRANCHES}, headers=owner
+    )
+    assert created.status_code == 201, created.text
+    workflow_id = created.json()["data"]["id"]
+    started = await execute(client, base, workflow_id, owner, json={"input": {"raw": raw}})
+    await dispatcher.drain()
+    execution_id: str = started.json()["data"]["id"]
+    return execution_id
+
+
+async def test_replay_runs_a_node_and_what_follows_with_the_earlier_results(
+    client: AsyncClient,
+    dispatcher: InProcessDispatcher,
+    base: str,
+    owner: dict[str, str],
+    viewer: dict[str, str],
+) -> None:
+    source = await finished_run(client, dispatcher, base, owner)
+    url = f"{base}/executions/{source}"
+    before = (await client.get(f"{url}/nodes", headers=owner)).json()
+    assert (
+        await client.post(f"{url}/replay", json={"node_id": "second"}, headers=viewer)
+    ).status_code == 403
+
+    response = await client.post(f"{url}/replay", json={"node_id": "second"}, headers=owner)
+    assert response.status_code == 202, response.text
+    replay = response.json()["data"]
+    assert replay["trigger_type"] == "replay"
+    assert (replay["parent_execution_id"], replay["replay_from_node"]) == (source, "second")
+    await dispatcher.drain()
+
+    replayed = f"{base}/executions/{replay['id']}"
+    assert (await client.get(replayed, headers=owner)).json()["data"]["status"] == "succeeded"
+    nodes = (await client.get(f"{replayed}/nodes", headers=owner)).json()["data"]
+    assert {n["node_id"]: n["reused"] for n in nodes} == {
+        "start": True,
+        "first": True,
+        "parse": True,
+        "second": False,
+    }
+    [second] = (await client.get(f"{replayed}/nodes/second", headers=owner)).json()["data"]
+    assert second["output"]["ports"]["main"] == [{"raw": "{}", "a": 1, "run": replay["id"]}]
+    # The execution replayed stays as it was.
+    assert (await client.get(f"{url}/nodes", headers=owner)).json() == before
+
+    diff = await client.get(f"{url}/diff/{replay['id']}", headers=viewer)
+    assert diff.status_code == 200, diff.text
+    changed = {n["node_id"]: n["changed"] for n in diff.json()["data"]["nodes"]}
+    # The resolved config holds the execution id, so the input differs as well.
+    assert changed == {"start": [], "first": [], "parse": [], "second": ["input", "output"]}
+    side = diff.json()["data"]["nodes"][0]["right"]
+    assert side["reused"] is True
+    assert side["duration_seconds"] >= 0
+
+
+async def test_replaying_the_trigger_runs_everything_again(
+    client: AsyncClient, dispatcher: InProcessDispatcher, base: str, owner: dict[str, str]
+) -> None:
+    source = await finished_run(client, dispatcher, base, owner)
+
+    response = await client.post(
+        f"{base}/executions/{source}/replay", json={"node_id": "start"}, headers=owner
+    )
+    await dispatcher.drain()
+
+    url = f"{base}/executions/{response.json()['data']['id']}/nodes"
+    nodes = (await client.get(url, headers=owner)).json()["data"]
+    assert [(n["status"], n["reused"]) for n in nodes] == [("succeeded", False)] * 4
+
+
+async def test_nodes_that_failed_elsewhere_run_again_in_a_replay(
+    client: AsyncClient, dispatcher: InProcessDispatcher, base: str, owner: dict[str, str]
+) -> None:
+    source = await finished_run(client, dispatcher, base, owner, raw="{bad")
+
+    response = await client.post(
+        f"{base}/executions/{source}/replay", json={"node_id": "first"}, headers=owner
+    )
+    assert response.status_code == 202, response.text
+    await dispatcher.drain()
+
+    replayed = f"{base}/executions/{response.json()['data']['id']}"
+    assert (await client.get(replayed, headers=owner)).json()["data"]["status"] == "failed"
+    [parse] = (await client.get(f"{replayed}/nodes/parse", headers=owner)).json()["data"]
+    assert (parse["status"], parse["reused"]) == ("failed", False)
+
+
+async def test_replay_needs_a_finished_execution_and_a_node_that_ran(
+    client: AsyncClient,
+    dispatcher: InProcessDispatcher,
+    base: str,
+    owner: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    definition = {
+        "nodes": [
+            {"id": "start", "type": "trigger.manual"},
+            {"id": "parse", "type": "data.json_parse", "config": {"field": "raw"}},
+            {"id": "after", "type": "data.transform", "config": {"set": {"a": 1}}},
+        ],
+        "edges": [{"from": "start", "to": "parse"}, {"from": "parse", "to": "after"}],
+    }
+    created = await client.post(
+        f"{base}/workflows", json={"name": "Chain", "definition": definition}, headers=owner
+    )
+    workflow_id = created.json()["data"]["id"]
+    payload = {"input": {"raw": "{bad"}}
+    failed = (await execute(client, base, workflow_id, owner, json=payload)).json()["data"]["id"]
+    await dispatcher.drain()
+
+    async def replay(execution_id: str, node_id: str) -> tuple[int, str]:
+        response = await client.post(
+            f"{base}/executions/{execution_id}/replay", json={"node_id": node_id}, headers=owner
+        )
+        return response.status_code, response.json()["error"]["code"]
+
+    assert await replay(failed, "after") == (409, "execution.node_not_reached")
+    assert await replay(failed, "ghost") == (422, "execution.unknown_nodes")
+    assert await replay(str(uuid.uuid4()), "start") == (404, "execution.not_found")
+
+    async def hold_pending(execution_id: uuid.UUID) -> None:
+        pass
+
+    monkeypatch.setattr(dispatcher, "submit", hold_pending)
+    pending = (await execute(client, base, workflow_id, owner)).json()["data"]["id"]
+    assert await replay(pending, "start") == (409, "execution.not_finished")
+
+
+async def test_executions_are_listed_with_their_workflow_and_compared_within_it(
+    client: AsyncClient,
+    dispatcher: InProcessDispatcher,
+    base: str,
+    owner: dict[str, str],
+    workflow_id: str,
+) -> None:
+    left = await finished_run(client, dispatcher, base, owner)
+    right = (await execute(client, base, workflow_id, owner)).json()["data"]["id"]
+    await dispatcher.drain()
+
+    listed = (await client.get(f"{base}/executions", headers=owner)).json()["data"]
+    assert [e["workflow_name"] for e in listed] == ["Orders", "Branches"]
+
+    response = await client.get(f"{base}/executions/{left}/diff/{right}", headers=owner)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "execution.different_workflows"

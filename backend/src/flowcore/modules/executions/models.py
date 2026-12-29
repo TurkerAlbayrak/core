@@ -122,6 +122,8 @@ class NodeRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     input: Mapped[dict[str, Any] | None] = mapped_column(JSONB, default=None)
     output: Mapped[dict[str, Any] | None] = mapped_column(JSONB, default=None)
     error: Mapped[dict[str, Any] | None] = mapped_column(JSONB, default=None)
+    # Copied from the execution a replay started from: the node did not run in this one.
+    reused: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     worker_id: Mapped[str | None] = mapped_column(default=None)
     scheduled_at: Mapped[datetime | None] = mapped_column(default=None)
     started_at: Mapped[datetime | None] = mapped_column(default=None)

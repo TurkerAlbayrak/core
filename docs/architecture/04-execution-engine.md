@@ -165,6 +165,18 @@ Node'lar arası veri birimi **item listesidir**:
 
 `POST /executions/{id}/cancel` → execution `cancelled`, `pending/queued` node'lar `cancelled`. Çalışan node'lar için Redis `fc:cancel:{execution_id}` anahtarı set edilir; worker `NodeContext.cancelled` ile periyodik kontrol eder. İptal sonrası gelen sonuçlar yok sayılır.
 
+### Geçmişten yeniden çalıştırma (replay)
+
+`POST /executions/{id}/replay` bitmiş bir execution'dan **yeni** bir execution üretir; kaynak değişmez. Aynı workflow sürümü ve aynı girdi kullanılır.
+
+- Seçilen node ve alt akışı yeniden çalışır. Bunların dışındaki node'ların başarılı sonuçları, execution'ı oluşturan transaction içinde `reused = true` işaretli `node_runs` satırları olarak kopyalanır; orchestrator onları bitmiş node olarak görür.
+- Kaynakta başarılı olmamış diğer node'lar (ör. paralel daldaki hata) yeniden planlanır.
+- Kopyalanan satırların zamanları kaynağa aittir; süre ve performans hesaplarına katılmaz.
+- Kaynakta hiç kuyruğa girmemiş node'dan başlatılamaz (`execution.node_not_reached`).
+- Yeniden çalışan node'ların yan etkileri tekrarlanır: `ctx.idempotency_key` execution'a bağlı olduğundan yeni bir anahtar üretilir.
+
+Retry aynı execution içinde yeni deneme açar ve yalnızca başarısız execution'da çalışır; replay ise başarılı olanlarda da kullanılabilir.
+
 ## 7. Bekleme (approval / wait)
 
 Approval veya Wait node'u çalıştığında worker node_run'ı `waiting` yapar ve görevi **hemen ack'ler** — bekleyen iş worker tutmaz. Devam ettirme:

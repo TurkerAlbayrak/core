@@ -19,5 +19,6 @@ Faz 1–3 sonu (Gün 12) itibarıyla çalışmayan ya da sınırlı çalışan k
 | Arayüz | Workflow etkinleştirme, silme ve node başına retry / timeout ayarı editörde yok; mevcut değerler korunur | Planlanmadı |
 | Canlı izleme | Çıkarılan üye ya da süresi dolan token en fazla 30 saniye daha olay alabilir (yalnızca kimlik ve durum, veri değil) | Planlanmadı |
 | Canlı izleme | Kullanıcı başına WebSocket bağlantı sınırı yok | Gün 21 |
-| Arayüz | Geçmiş çalıştırmalar yalnızca dashboard'daki son aktivitelerden açılıyor; listesi ve başarısız olanı tekrar çalıştırma düğmesi yok | Gün 16 |
+| Time Travel | Replay her zaman kaynağın workflow sürümünü ve girdisini kullanır; düzeltilmiş yeni sürümle ya da değiştirilmiş girdiyle replay yapılamaz | Planlanmadı |
+| Time Travel | Karşılaştırmada listeler sıraya göre eşleşir: başa eklenen bir kayıt sonrakilerin hepsini farklı gösterir | Planlanmadı |
 | Test | Worker çökmesi süreç içinde canlandırılıyor; gerçek `docker kill` ile denenmedi | Final E2E (Gün 23) |

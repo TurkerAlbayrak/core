@@ -32,7 +32,7 @@ async def execute_node(started: StartedTask, task: Task) -> TaskOutcome:
         result = await node.run(
             context, started.input.items, timeout_seconds=started.timeout_seconds
         )
-        return TaskOutcome.succeeded(dump_result(result, node.outputs()))
+        return TaskOutcome.succeeded(dump_result(result, node.outputs()), result.wait)
     except Exception as exc:
         if node is not None:
             kind = node.classify_error(exc)

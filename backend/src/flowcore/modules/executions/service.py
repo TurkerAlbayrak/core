@@ -22,6 +22,7 @@ from flowcore.modules.executions.models import (
     TriggerType,
 )
 from flowcore.modules.executions.state import ExecutionStatus
+from flowcore.modules.executions.tasks import Decision
 from flowcore.modules.workflows import service as workflows
 from flowcore.modules.workflows.models import WorkflowVersion
 from flowcore.modules.workspaces.service import Access
@@ -33,6 +34,10 @@ class Dispatcher(Protocol):
     async def submit(self, execution_id: uuid.UUID) -> None: ...
 
     async def retry(self, execution_id: uuid.UUID, nodes: Collection[str]) -> None: ...
+
+    async def decide(
+        self, execution_id: uuid.UUID, approval_id: uuid.UUID, decision: Decision
+    ) -> None: ...
 
     async def cancel(self, execution_id: uuid.UUID) -> bool: ...
 

@@ -9,6 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from flowcore.core.pagination import CursorParams, Page, paginate
 from flowcore.modules.executions.models import (
+    Approval,
+    ApprovalStatus,
     DeadLetter,
     DeadLetterStatus,
     Execution,
@@ -130,6 +132,36 @@ async def list_with_stale_tasks(
         .limit(limit)
     )
     return (await session.scalars(statement)).all()
+
+
+async def list_with_due_waits(
+    session: AsyncSession, now: datetime, *, limit: int
+) -> Sequence[uuid.UUID]:
+    """Executions with a node run whose wait or approval time is over, the longest due first."""
+    statement = (
+        select(NodeRun.execution_id)
+        .where(NodeRun.status == NodeRunStatus.WAITING, NodeRun.resume_at <= now)
+        .group_by(NodeRun.execution_id)
+        .order_by(func.min(NodeRun.resume_at))
+        .limit(limit)
+    )
+    return (await session.scalars(statement)).all()
+
+
+async def list_pending_approvals(session: AsyncSession, execution_id: uuid.UUID) -> list[Approval]:
+    statement = select(Approval).where(
+        Approval.execution_id == execution_id, Approval.status == ApprovalStatus.PENDING
+    )
+    return list((await session.scalars(statement)).all())
+
+
+async def cancel_approvals(session: AsyncSession, execution_id: uuid.UUID, now: datetime) -> None:
+    """Withdraw the questions of an execution that has ended."""
+    await session.execute(
+        update(Approval)
+        .where(Approval.execution_id == execution_id, Approval.status == ApprovalStatus.PENDING)
+        .values(status=ApprovalStatus.CANCELLED, decided_at=now)
+    )
 
 
 async def list_dead_letters(

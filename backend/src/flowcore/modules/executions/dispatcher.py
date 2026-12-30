@@ -19,7 +19,7 @@ from typing import Any
 from flowcore.core.logging import get_logger
 from flowcore.modules.executions.orchestrator import Orchestrator
 from flowcore.modules.executions.runner import NodeTypeLimits, execute_node
-from flowcore.modules.executions.tasks import Task
+from flowcore.modules.executions.tasks import Decision, Task
 
 logger = get_logger(__name__)
 
@@ -49,6 +49,12 @@ class InProcessDispatcher:
     async def retry(self, execution_id: uuid.UUID, nodes: Collection[str]) -> None:
         """Give a failed execution new attempts and run them in the background."""
         await self.dispatch(await self.orchestrator.retry(execution_id, nodes))
+
+    async def decide(
+        self, execution_id: uuid.UUID, approval_id: uuid.UUID, decision: Decision
+    ) -> None:
+        """Answer an approval and run what follows in the background."""
+        await self.dispatch(await self.orchestrator.decide(execution_id, approval_id, decision))
 
     async def cancel(self, execution_id: uuid.UUID) -> bool:
         """Cancel in the database first, then stop the nodes still running."""

@@ -10,7 +10,7 @@ from enum import StrEnum
 from typing import Any
 
 from flowcore.modules.executions.data import NodeInput
-from flowcore.modules.nodes.base import ErrorKind
+from flowcore.modules.nodes.base import ErrorKind, Wait
 from flowcore.modules.nodes.registry import NodeClass
 
 
@@ -53,12 +53,22 @@ class TaskOutcome:
     output: dict[str, Any] | None = None
     error_kind: ErrorKind | None = None
     error_message: str = ""
+    wait: Wait | None = None  # the node is not finished: park it
 
     @classmethod
-    def succeeded(cls, output: dict[str, Any]) -> "TaskOutcome":
-        return cls(output=output)
+    def succeeded(cls, output: dict[str, Any], wait: Wait | None = None) -> "TaskOutcome":
+        return cls(output=output, wait=wait)
 
     @classmethod
     def failed(cls, kind: ErrorKind, message: str) -> "TaskOutcome":
         # The message ends up in jsonb, which cannot hold NUL characters.
         return cls(error_kind=kind, error_message=message.replace("\x00", "\\u0000"))
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    """A person's answer to an approval."""
+
+    approved: bool
+    actor_id: uuid.UUID | None = None
+    comment: str | None = None

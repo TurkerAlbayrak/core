@@ -15,6 +15,7 @@ from flowcore.core.logging import configure_logging, get_logger
 from flowcore.core.middleware import RequestIdMiddleware
 from flowcore.core.process import process_name
 from flowcore.core.redis import create_redis, ping_redis
+from flowcore.modules.approvals.router import router as approvals_router
 from flowcore.modules.auth.router import router as auth_router
 from flowcore.modules.events.bus import EventHub, EventPublisher
 from flowcore.modules.events.router import router as live_router
@@ -23,6 +24,7 @@ from flowcore.modules.executions.messages import QUEUE_BLOCK_MS, Streams
 from flowcore.modules.executions.orchestrator import Orchestrator
 from flowcore.modules.executions.queue_dispatcher import QueueDispatcher
 from flowcore.modules.executions.router import router as executions_router
+from flowcore.modules.executions.waits import DueWaits
 from flowcore.modules.insights.router import router as insights_router
 from flowcore.modules.monitoring.router import router as monitoring_router
 from flowcore.modules.nodes.registry import get_registry
@@ -92,6 +94,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             in_process = InProcessDispatcher(orchestrator)
             stack.push_async_callback(in_process.aclose)  # before the engine goes away
             app.state.dispatcher = in_process
+            waits = DueWaits(app.state.sessionmaker, orchestrator, in_process.dispatch)
+            stop = asyncio.Event()
+            polling = asyncio.create_task(waits.poll(stop))
+            stack.push_async_callback(_stop_polling, stop, polling)
         yield
     logger.info("shutdown")
 
@@ -100,6 +106,11 @@ async def _cancel(task: asyncio.Task[None]) -> None:
     task.cancel()
     with suppress(asyncio.CancelledError):
         await task
+
+
+async def _stop_polling(stop: asyncio.Event, polling: asyncio.Task[None]) -> None:
+    stop.set()
+    await polling
 
 
 async def _stop_consuming(dispatcher: QueueDispatcher, consuming: asyncio.Task[None]) -> None:
@@ -124,6 +135,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(nodes_router)
     app.include_router(workflows_router)
     app.include_router(executions_router)
+    app.include_router(approvals_router)
     app.include_router(triggers_router)
     app.include_router(hooks_router)
     app.include_router(events_router)

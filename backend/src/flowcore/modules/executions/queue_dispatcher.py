@@ -26,7 +26,7 @@ from flowcore.modules.executions import messages
 from flowcore.modules.executions.dispatcher import describe_error
 from flowcore.modules.executions.messages import ORCHESTRATORS, MessageError, Streams
 from flowcore.modules.executions.orchestrator import Orchestrator
-from flowcore.modules.executions.tasks import Task
+from flowcore.modules.executions.tasks import Decision, Task
 from flowcore.modules.queue.base import Delivery, TaskQueue
 from flowcore.modules.queue.consumer import Consumer, Recovery
 from flowcore.modules.queue.registry import HEARTBEAT_INTERVAL_SECONDS, Heartbeat, WorkerRegistry
@@ -34,6 +34,21 @@ from flowcore.modules.queue.registry import HEARTBEAT_INTERVAL_SECONDS, Heartbea
 logger = get_logger(__name__)
 
 RECOVERY_INTERVAL_SECONDS = 5.0
+
+
+async def publish_tasks(queue: TaskQueue, streams: Streams, tasks: Sequence[Task]) -> None:
+    """Queue each task in its lane, or in the delayed set until its delay has passed."""
+    for task in tasks:
+        message = messages.task_message(task)
+        if task.delay_seconds > 0:
+            await queue.schedule(
+                streams.delayed,
+                streams.tasks_for(task.lane),
+                message,
+                delay_seconds=task.delay_seconds,
+            )
+        else:
+            await queue.publish(streams.tasks_for(task.lane), message)
 
 
 class QueueDispatcher:
@@ -90,21 +105,17 @@ class QueueDispatcher:
         await self.queue.publish(self.streams.control, messages.start_message(execution_id))
 
     async def dispatch(self, tasks: Sequence[Task]) -> None:
-        for task in tasks:
-            message = messages.task_message(task)
-            if task.delay_seconds > 0:
-                await self.queue.schedule(
-                    self.streams.delayed,
-                    self.streams.tasks_for(task.lane),
-                    message,
-                    delay_seconds=task.delay_seconds,
-                )
-            else:
-                await self.queue.publish(self.streams.tasks_for(task.lane), message)
+        await publish_tasks(self.queue, self.streams, tasks)
 
     async def retry(self, execution_id: uuid.UUID, nodes: Collection[str]) -> None:
         """Give a failed execution new attempts and queue the ones that can run now."""
         await self.dispatch(await self.orchestrator.retry(execution_id, nodes))
+
+    async def decide(
+        self, execution_id: uuid.UUID, approval_id: uuid.UUID, decision: Decision
+    ) -> None:
+        """Answer an approval and queue what follows."""
+        await self.dispatch(await self.orchestrator.decide(execution_id, approval_id, decision))
 
     async def cancel(self, execution_id: uuid.UUID) -> bool:
         """Cancel in the database; a worker's late result is then ignored."""

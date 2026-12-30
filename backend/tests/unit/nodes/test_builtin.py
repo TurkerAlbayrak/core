@@ -33,6 +33,8 @@ def test_builtin_nodes_are_registered() -> None:
         "logic.merge",
         "logic.loop",
         "logic.parallel",
+        "logic.approval",
+        "logic.wait",
         "data.transform",
         "data.json_parse",
         "data.csv_parse",

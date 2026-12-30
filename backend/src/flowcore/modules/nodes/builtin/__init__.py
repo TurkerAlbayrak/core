@@ -12,11 +12,13 @@ from flowcore.modules.nodes.builtin.integration.http_request import HttpRequestN
 from flowcore.modules.nodes.builtin.integration.postgres import PostgresNode
 from flowcore.modules.nodes.builtin.integration.redis_node import RedisNode
 from flowcore.modules.nodes.builtin.integration.smtp_email import SmtpEmailNode
+from flowcore.modules.nodes.builtin.logic.approval import ApprovalNode
 from flowcore.modules.nodes.builtin.logic.filter import FilterNode
 from flowcore.modules.nodes.builtin.logic.if_else import IfElseNode
 from flowcore.modules.nodes.builtin.logic.loop import LoopNode, ParallelNode
 from flowcore.modules.nodes.builtin.logic.merge import MergeNode
 from flowcore.modules.nodes.builtin.logic.switch import SwitchNode
+from flowcore.modules.nodes.builtin.logic.wait import WaitNode
 from flowcore.modules.nodes.builtin.trigger.event import EventTriggerNode
 from flowcore.modules.nodes.builtin.trigger.manual import ManualTriggerNode
 
@@ -29,6 +31,8 @@ BUILTIN_NODES: tuple[type[Node[Any]], ...] = (
     MergeNode,
     LoopNode,
     ParallelNode,
+    ApprovalNode,
+    WaitNode,
     TransformNode,
     JsonParseNode,
     CsvParseNode,

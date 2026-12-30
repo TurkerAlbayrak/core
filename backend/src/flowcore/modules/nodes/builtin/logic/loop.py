@@ -111,6 +111,9 @@ class _SubflowNode[ConfigT: LoopConfig](Node[ConfigT]):
         ):
             message = f"{node_class.title} cannot be a step: steps need one input and output"
             return [ValidationIssue("config.invalid_step", message, (*path, "type"))]
+        if node_class.can_wait:
+            message = f"{node_class.title} cannot be a step: a loop cannot be paused"
+            return [ValidationIssue("config.invalid_step", message, (*path, "type"))]
 
         issues = []
         for sub_path, source in find_templates(step.config, (*path, "config")):

@@ -11,8 +11,9 @@ import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 import structlog
 from pydantic import BaseModel, ConfigDict
@@ -87,12 +88,36 @@ class NodeContext:
         return f"{self.execution_id}:{self.node_id}:{self.attempt}"
 
 
+type TimeoutPolicy = Literal["fail", "reject", "approve"]
+"""What an approval nobody decided in time counts as."""
+
+
+class ApprovalRequest(BaseModel):
+    """A question for a person; the answer decides the port the node's items leave on."""
+
+    title: str
+    message: str = ""
+    on_timeout: TimeoutPolicy = "fail"
+
+
+class Wait(BaseModel):
+    """Asks the engine to park the node, without a worker, instead of finishing it.
+
+    Without ``approval`` the node succeeds with its outputs at ``until``. With one it ends
+    when somebody decides, or at ``until`` (``None``: never) as ``on_timeout`` says.
+    """
+
+    until: datetime | None = None
+    approval: ApprovalRequest | None = None
+
+
 @dataclass(slots=True)
 class NodeResult:
     """Output items per output port, plus free-form metadata about the run."""
 
     outputs: dict[str, list[Item]]
     metadata: dict[str, Any] = field(default_factory=dict)
+    wait: Wait | None = None
 
     @classmethod
     def main(cls, items: list[Item], **metadata: Any) -> "NodeResult":
@@ -127,6 +152,9 @@ class Node[ConfigT: BaseModel](ABC):
     # no limit beyond the dispatcher's own. Protects slow or rate-limited services.
     max_concurrency: ClassVar[int | None] = None
     long_running: ClassVar[bool] = False  # routed to the long-running worker pool
+    # True when a run may return ``wait``. Only the engine can park a node, so such a
+    # node cannot be a step inside a Loop.
+    can_wait: ClassVar[bool] = False
 
     def __init__(self, config: ConfigT) -> None:
         self.config = config

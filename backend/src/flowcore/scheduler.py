@@ -1,8 +1,9 @@
 """Scheduler process: ``python -m flowcore.scheduler`` (05-worker-queue.md, Scheduler).
 
 Moves delayed messages (retry backoffs) to their streams once they are due, starts the
-workflows whose schedules are due and publishes work that never reached the queue. Run two
-for availability: one leads, the other takes over within the lock's TTL when it dies.
+workflows whose schedules are due, resumes executions whose wait or approval time is over
+and publishes work that never reached the queue. Run two for availability: one leads, the
+other takes over within the lock's TTL when it dies.
 Stops on SIGTERM or SIGINT and hands leadership over at once.
 """
 
@@ -18,9 +19,12 @@ from flowcore.core.db import create_engine, create_sessionmaker
 from flowcore.core.logging import configure_logging, get_logger
 from flowcore.core.process import process_name
 from flowcore.core.redis import create_redis
+from flowcore.modules.events.bus import EventPublisher
 from flowcore.modules.executions.messages import Streams, start_message
 from flowcore.modules.executions.orchestrator import Orchestrator
+from flowcore.modules.executions.queue_dispatcher import publish_tasks
 from flowcore.modules.executions.sweep import UnpublishedSweep
+from flowcore.modules.executions.waits import RESUME_INTERVAL_SECONDS, DueWaits
 from flowcore.modules.nodes.registry import get_registry
 from flowcore.modules.queue.redis_streams import RedisStreamsQueue
 from flowcore.modules.scheduler.leader import LeaderLock
@@ -42,9 +46,11 @@ async def serve(settings: Settings, stop: asyncio.Event) -> None:
     streams = Streams(settings.queue_prefix)
     queue = RedisStreamsQueue(redis)
     sessions = create_sessionmaker(engine)
-    sweep = UnpublishedSweep(
-        sessions, Orchestrator(sessions, get_registry()), queue, redis, streams
+    orchestrator = Orchestrator(
+        sessions, get_registry(), EventPublisher(redis, prefix=settings.queue_prefix)
     )
+    sweep = UnpublishedSweep(sessions, orchestrator, queue, redis, streams)
+    waits = DueWaits(sessions, orchestrator, partial(publish_tasks, queue, streams))
 
     async def submit(execution_id: uuid.UUID) -> None:
         await queue.publish(streams.control, start_message(execution_id))
@@ -62,6 +68,7 @@ async def serve(settings: Settings, stop: asyncio.Event) -> None:
                 partial(start_due_schedules, sessions, submit),
                 SCHEDULES_INTERVAL_SECONDS,
             ),
+            Job("waits", waits.run, RESUME_INTERVAL_SECONDS),
             Job("unpublished", sweep.run, SWEEP_INTERVAL_SECONDS),
         ],
     )

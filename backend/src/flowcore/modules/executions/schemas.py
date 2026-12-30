@@ -80,6 +80,7 @@ class NodeRunOut(BaseModel):
     scheduled_at: datetime | None
     started_at: datetime | None
     finished_at: datetime | None
+    resume_at: datetime | None = Field(description="When a waiting node goes on by itself")
 
 
 class NodeRunDetailOut(NodeRunOut):

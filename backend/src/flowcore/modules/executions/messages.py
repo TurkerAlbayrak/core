@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from flowcore.modules.executions.tasks import Lane, Task, TaskOutcome
-from flowcore.modules.nodes.base import ErrorKind
+from flowcore.modules.nodes.base import ErrorKind, Wait
 from flowcore.modules.queue.base import Message
 
 WORKERS = "workers"
@@ -101,6 +101,8 @@ def result_message(task: Task, outcome: TaskOutcome) -> Message:
         if outcome.error_kind is None
         else {"error_kind": outcome.error_kind.value, "error_message": outcome.error_message}
     )
+    if outcome.wait is not None:
+        body["wait"] = outcome.wait.model_dump(mode="json")
     return {**task_message(task), "outcome": json.dumps(body, separators=(",", ":"))}
 
 
@@ -112,11 +114,12 @@ def read_result(message: Message) -> tuple[Task, TaskOutcome]:
             kind = ErrorKind(body["error_kind"])
             return task, TaskOutcome.failed(kind, str(body["error_message"]))
         output = body.get("output")
+        wait = Wait.model_validate(body["wait"]) if "wait" in body else None
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise MessageError(f"Invalid result message: {exc!r}") from exc
     if not isinstance(output, dict):
         raise MessageError("Result has neither an output nor an error")
-    return task, TaskOutcome.succeeded(output)
+    return task, TaskOutcome.succeeded(output, wait)
 
 
 def _uuid(message: Message, field: str) -> uuid.UUID:

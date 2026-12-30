@@ -16,6 +16,7 @@ const run = (id: string, start: number | null, end: number | null, reused = fals
   scheduled_at: null,
   started_at: start === null ? null : at(start),
   finished_at: end === null ? null : at(end),
+  resume_at: null,
 });
 
 test("bars share one axis and the slowest is named", () => {

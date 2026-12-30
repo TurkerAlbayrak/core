@@ -52,6 +52,9 @@ const MESSAGES: Record<string, string> = {
   "execution.not_retryable": "Yalnızca başarısız bir çalıştırma tekrar denenebilir.",
   "execution.node_not_reached": "Bu adım o çalıştırmada hiç çalışmamış.",
   "execution.different_workflows": "Yalnızca aynı iş akışının çalıştırmaları karşılaştırılabilir.",
+  "approval.not_found": "Onay bulunamadı.",
+  "approval.already_decided": "Bu onay için karar zaten verilmiş.",
+  "approval.expired": "Karar süresi dolmuş.",
   "request.validation_failed": "Bazı alanlar geçersiz.",
 };
 

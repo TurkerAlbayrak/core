@@ -4,6 +4,8 @@ import { Link, useNavigate, useParams } from "react-router";
 import { errorMessage } from "../../api/errors";
 import { Button } from "../../components/Button";
 import { formatDateTime, formatDuration, secondsBetween } from "../../lib/format";
+import { ApprovalCard } from "../approvals/ApprovalCard";
+import { PENDING, useApprovals } from "../approvals/queries";
 import { useWorkflow } from "../workflows/queries";
 import { canEditWorkflows } from "../workspaces/roles";
 import { useWorkspace } from "../workspaces/WorkspaceLayout";
@@ -66,6 +68,15 @@ function Details({ run: { execution, nodes }, readAt }: { run: Run; readAt: numb
   const finished = isFinished(execution);
   const canRun = canEditWorkflows(role);
   const trigger = nodes[0]?.node_id;
+  const waiting = nodes.filter((node) => node.status === "waiting");
+  const approvals = useApprovals(workspace.id, {
+    statuses: PENDING,
+    executionId: execution.id,
+    enabled: waiting.length > 0,
+  });
+  const questions =
+    waiting.length > 0 ? (approvals.data?.pages.flatMap((page) => page.data) ?? []) : [];
+  const resumeAt = waiting.find((node) => node.node_id === selected)?.resume_at;
   // Never queued: there is no earlier result to start from.
   const reached = nodes.some((node) => node.node_id === selected && node.scheduled_at !== null);
 
@@ -160,6 +171,15 @@ function Details({ run: { execution, nodes }, readAt }: { run: Run; readAt: numb
         <Compare execution={execution} />
       </header>
 
+      {questions.length > 0 && (
+        <section aria-label="Bekleyen onaylar" className="grid gap-3">
+          <h2 className="text-lg font-semibold">Karar bekliyor</h2>
+          {questions.map((approval) => (
+            <ApprovalCard key={approval.id} approval={approval} />
+          ))}
+        </section>
+      )}
+
       <div className="grid items-start gap-6 lg:grid-cols-[3fr_2fr]">
         <Timeline run={{ execution, nodes }} now={readAt} selected={selected} select={setChosen} />
         {selected !== null && (
@@ -181,6 +201,9 @@ function Details({ run: { execution, nodes }, readAt }: { run: Run; readAt: numb
                 </Button>
               )}
             </div>
+            {resumeAt && (
+              <p className="text-sm text-muted">Bekleme sonu: {formatDateTime(resumeAt)}</p>
+            )}
             <RunData key={selected} executionId={execution.id} nodeId={selected} />
           </section>
         )}

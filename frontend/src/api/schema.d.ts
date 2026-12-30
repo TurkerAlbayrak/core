@@ -273,6 +273,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Approvals
+         * @description Newest first.
+         */
+        get: operations["list_approvals_api_v1_workspaces__workspace_id__approvals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/approvals/{approval_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve
+         * @description The execution goes on from the node's ``approved`` port.
+         */
+        post: operations["approve_api_v1_workspaces__workspace_id__approvals__approval_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/approvals/{approval_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject
+         * @description The execution goes on from the ``rejected`` port, or fails if nothing is connected to it.
+         */
+        post: operations["reject_api_v1_workspaces__workspace_id__approvals__approval_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/dlq": {
         parameters: {
             query?: never;
@@ -914,6 +974,60 @@ export interface components {
             revoked_at: string | null;
             role: components["schemas"]["WorkspaceRole"];
         };
+        /** ApprovalOut */
+        ApprovalOut: {
+            /** Attempt */
+            attempt: number;
+            /** Comment */
+            comment: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at: string | null;
+            /** Decided By */
+            decided_by: string | null;
+            /**
+             * Decided By Name
+             * @description Null for an API key or a timeout
+             */
+            decided_by_name: string | null;
+            /**
+             * Execution Id
+             * Format: uuid
+             */
+            execution_id: string;
+            /** Expires At */
+            expires_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Message */
+            message: string;
+            /** Node Id */
+            node_id: string;
+            /** @description What an approval nobody decides counts as */
+            on_timeout: components["schemas"]["TimeoutPolicy"];
+            status: components["schemas"]["ApprovalStatus"];
+            /** Title */
+            title: string;
+            /**
+             * Workflow Id
+             * Format: uuid
+             */
+            workflow_id: string;
+            /** Workflow Name */
+            workflow_name: string;
+        };
+        /**
+         * ApprovalStatus
+         * @enum {string}
+         */
+        ApprovalStatus: "pending" | "approved" | "rejected" | "expired" | "cancelled";
         /** DayCounts */
         DayCounts: {
             /**
@@ -978,6 +1092,11 @@ export interface components {
          * @enum {string}
          */
         DeadLetterStatus: "open" | "requeued" | "closed";
+        /** DecisionRequest */
+        DecisionRequest: {
+            /** Comment */
+            comment?: string | null;
+        };
         /** DelayedOut */
         DelayedOut: {
             /** Key */
@@ -990,6 +1109,11 @@ export interface components {
         /** Envelope[ApiKeyCreated] */
         Envelope_ApiKeyCreated_: {
             data: components["schemas"]["ApiKeyCreated"];
+            meta?: components["schemas"]["Meta"];
+        };
+        /** Envelope[ApprovalOut] */
+        Envelope_ApprovalOut_: {
+            data: components["schemas"]["ApprovalOut"];
             meta?: components["schemas"]["Meta"];
         };
         /** Envelope[DeadLetterOut] */
@@ -1092,6 +1216,12 @@ export interface components {
         Envelope_list_ApiKeyOut__: {
             /** Data */
             data: components["schemas"]["ApiKeyOut"][];
+            meta?: components["schemas"]["Meta"];
+        };
+        /** Envelope[list[ApprovalOut]] */
+        Envelope_list_ApprovalOut__: {
+            /** Data */
+            data: components["schemas"]["ApprovalOut"][];
             meta?: components["schemas"]["Meta"];
         };
         /** Envelope[list[DeadLetterOut]] */
@@ -1518,6 +1648,11 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             /**
+             * Resume At
+             * @description When a waiting node goes on by itself
+             */
+            resume_at: string | null;
+            /**
              * Reused
              * @description Copied from the replayed execution; its times are too
              */
@@ -1547,6 +1682,11 @@ export interface components {
             id: string;
             /** Node Id */
             node_id: string;
+            /**
+             * Resume At
+             * @description When a waiting node goes on by itself
+             */
+            resume_at: string | null;
             /**
              * Reused
              * @description Copied from the replayed execution; its times are too
@@ -1760,6 +1900,8 @@ export interface components {
             /** Stream */
             stream: string;
         };
+        /** @enum {string} */
+        TimeoutPolicy: "fail" | "reject" | "approve";
         /**
          * TokenResponse
          * @description The refresh token itself is only ever sent as an httpOnly cookie (ADR-0009).
@@ -2864,6 +3006,142 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_approvals_api_v1_workspaces__workspace_id__approvals_get: {
+        parameters: {
+            query?: {
+                /** @description Repeat it for several; default all */
+                status?: components["schemas"]["ApprovalStatus"][] | null;
+                execution_id?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_list_ApprovalOut__"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    approve_api_v1_workspaces__workspace_id__approvals__approval_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approval_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DecisionRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_ApprovalOut_"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    reject_api_v1_workspaces__workspace_id__approvals__approval_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                approval_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DecisionRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_ApprovalOut_"];
+                };
             };
             /** @description Unprocessable Entity */
             422: {

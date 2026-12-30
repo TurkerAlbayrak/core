@@ -4,6 +4,7 @@ import { Link, Route, Routes } from "react-router";
 
 import { ApiError } from "./api/errors";
 import { Notice } from "./components/Notice";
+import { ApprovalsPage } from "./features/approvals/ApprovalsPage";
 import { RequireSignedOut, RequireSignIn, SessionGate } from "./features/auth/guards";
 import { LoginPage } from "./features/auth/LoginPage";
 import { RegisterPage } from "./features/auth/RegisterPage";
@@ -50,6 +51,7 @@ function Pages() {
                 <Route path="workflows" element={<WorkflowsPage />} />
                 <Route path="workflows/new" element={<NewWorkflowPage />} />
                 <Route path="workflows/:workflowId" element={<EditWorkflowPage />} />
+                <Route path="approvals" element={<ApprovalsPage />} />
                 <Route path="executions" element={<ExecutionsPage />} />
                 <Route path="executions/:executionId" element={<ExecutionPage />} />
                 <Route path="executions/:executionId/compare/:otherId" element={<ComparePage />} />

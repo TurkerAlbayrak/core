@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useOutletContext, useParams } from "react-router
 
 import { Notice } from "../../components/Notice";
 import { ThemeToggle } from "../../components/ThemeToggle";
+import { ApprovalsLink } from "../approvals/ApprovalsLink";
 import { SignOutButton } from "../auth/SignOutButton";
 import { useLiveUpdates } from "../executions/useLiveUpdates";
 import { rememberWorkspace } from "./lastWorkspace";
@@ -52,6 +53,7 @@ export function WorkspaceLayout() {
           <NavLink to={`/w/${membership.workspace.slug}/executions`} className={NAV_LINK}>
             Çalıştırmalar
           </NavLink>
+          <ApprovalsLink workspace={membership.workspace} className={NAV_LINK} />
         </nav>
         <div className="grid gap-2 md:mt-auto">
           <div className="px-1 text-sm">

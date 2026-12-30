@@ -12,3 +12,8 @@ export const ROLE_NAMES: Record<Membership["role"], string> = {
 export function canEditWorkflows(role: Membership["role"]): boolean {
   return role === "owner" || role === "admin" || role === "editor";
 }
+
+/** Mirrors the `approvals.decide` permission. */
+export function canDecideApprovals(role: Membership["role"]): boolean {
+  return role === "owner" || role === "admin" || role === "approver";
+}

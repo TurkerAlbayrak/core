@@ -7,7 +7,7 @@
 | Senkron | REST (JSON, HTTP/1.1) | UI/harici → api | CRUD, trigger, sorgu | İstek/yanıt |
 | Asenkron görev | Redis Streams `fc:tasks:*` | orchestrator → worker | Node çalıştırma görevi | At-least-once (ack + pending list) |
 | Asenkron sonuç | Redis Streams `fc:results` | worker → orchestrator | Node sonucu | At-least-once |
-| Gecikmeli iş | Redis ZSET `fc:delayed` | orchestrator/scheduler | Retry backoff, wait node | Scheduler taşıyana kadar kalıcı |
+| Gecikmeli iş | Redis ZSET `fc:delayed` | orchestrator/scheduler | Retry backoff | Scheduler taşıyana kadar kalıcı |
 | Olay yayını | Redis Pub/Sub `fc:events:{ws}` | orchestrator → api → UI | Canlı izleme | Best-effort (kaçan olay DB'den okunur) |
 | Gerçek zaman | WebSocket | api → UI | Execution/node durum değişimi | Best-effort |
 | Kalıcı durum | PostgreSQL | hepsi | Tek doğruluk kaynağı | ACID |

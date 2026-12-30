@@ -179,9 +179,14 @@ Retry aynı execution içinde yeni deneme açar ve yalnızca başarısız execut
 
 ## 7. Bekleme (approval / wait)
 
-Approval veya Wait node'u çalıştığında worker node_run'ı `waiting` yapar ve görevi **hemen ack'ler** — bekleyen iş worker tutmaz. Devam ettirme:
-- Approval: `POST /approvals/{id}/approve` → orchestrator'a `approval.decided` olayı
-- Wait / süre aşımı: scheduler `fc:delayed`'den zamanı gelen olayı orchestrator'a iletir
+Approval ve Wait node'ları sonuç yerine bir bekleme isteği (`NodeResult.wait`) döndürür. Worker bunu diğer sonuçlar gibi yayımlayıp görevi **hemen ack'ler**; orchestrator node run'ı `waiting` yapar. Bekleyen iş worker, zamanlayıcı ya da Redis kaydı tutmaz; bitiş zamanı `node_runs.resume_at` alanındadır, bu yüzden yeniden başlatmadan ve Redis kaybından etkilenmez.
+
+- Kuyrukta ya da çalışan başka node kalmadığında execution da `waiting` olur; paralel dallar bu sırada çalışmaya devam eder.
+- **Karar:** `POST /approvals/{id}/approve|reject` execution satırını kilitler, kararı yazar ve sonraki görevleri aynı transaction'da belirler. Aynı anda gelen ikinci karar `approval.already_decided` alır. Yayımlama başarısız olursa node run'lar `queued` kalır ve tarama onları yeniden yayımlar (ADR-0012).
+- **Çıkışlar:** girdi item'ları `approved` ya da `rejected` portundan aynen çıkar; karar, veren kişi ve yorum `metadata`'dadır. `rejected` portu bağlı değilse ret execution'ı başarısız yapar; retry soruyu yeniden sorar.
+- **Süre aşımı ve Wait:** scheduler saniyede bir zamanı gelenleri arar (`waits.py`); in-process modda bunu API süreci yapar. Süresi dolan onay `expired` olur ve `on_timeout` uygulanır: `fail`, `reject` (`rejected` portu, yoksa hata) ya da `approve`.
+- Execution iptal edilir ya da başka bir dalda başarısız olursa bekleyen onaylar `cancelled` olur.
+- Bekleyen node'lar Loop / Parallel adımı olamaz.
 
 ## 8. Faz geçişi: in-process → dağıtık
 

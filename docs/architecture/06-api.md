@@ -28,7 +28,7 @@ Workspace kapsamı için path seçildi: kural tek, kapsam URL'den okunur (log, l
 | 401 | `auth.invalid_credentials`, `auth.token_expired` |
 | 403 | `auth.forbidden` (rol yetersiz) |
 | 404 | `resource.not_found` |
-| 409 | `execution.not_retryable`, `conflict.idempotency`, `version.conflict` |
+| 409 | `execution.not_retryable`, `conflict.idempotency`, `version.conflict`, `approval.already_decided`, `approval.expired` |
 | 422 | Pydantic doğrulama hataları (`details` alan bazlı) |
 | 429 | `rate_limit.exceeded` |
 | 500 | `internal` (ayrıntı yalnızca log'da) |
@@ -135,7 +135,7 @@ Worker'lar ve kuyruklar tek bir workspace'e değil bütün sisteme aittir: bir w
 ### Approval
 | Yöntem | Yol | Açıklama | Yetki | Gün |
 |---|---|---|---|---|
-| GET | `/api/v1/workspaces/{ws}/approvals` | Bekleyen / geçmiş (`?status=`) | viewer | 17 |
+| GET | `/api/v1/workspaces/{ws}/approvals` | Bekleyen / geçmiş (`?status=`, tekrarlanabilir; `?execution_id=`) | viewer | 17 |
 | POST | `/api/v1/workspaces/{ws}/approvals/{id}/approve` | Onayla (yorum opsiyonel) | approver | 17 |
 | POST | `/api/v1/workspaces/{ws}/approvals/{id}/reject` | Reddet | approver | 17 |
 

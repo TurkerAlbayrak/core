@@ -26,8 +26,8 @@ class TaskQueue(Protocol):
 | `fc:tasks:default` | Stream | `workers` | Normal görevler |
 | `fc:tasks:long` | Stream | `workers-long` | `long_running` node'lar (ayrı havuz) |
 | `fc:results` | Stream | `orchestrators` | Worker sonuçları |
-| `fc:control` | Stream | `orchestrators` | execution.start, approval.decided, cancel |
-| `fc:delayed` | Sorted set | — | score = epoch ms; retry, wait, timeout |
+| `fc:control` | Stream | `orchestrators` | execution.start |
+| `fc:delayed` | Sorted set | — | score = epoch ms; retry |
 | ~~`fc:dlq`~~ | — | — | DLQ PostgreSQL'de `dead_letters` tablosunda tutulur (aşağıya bakın) |
 | `fc:worker:{id}` | Hash, TTL 15 sn | — | Heartbeat: rol, havuz, sürüm, capacity, in_flight, cpu, mem (id = `host:pid`) |
 | `fc:workers` | Sorted set | — | Worker ve orchestrator id'leri, skor = son heartbeat (ms); bir günden eski olanlar silinir |
@@ -114,7 +114,7 @@ flowchart LR
 - Görevler (yalnızca lider):
   - `fc:delayed` taşıma (her 500 ms)
   - Cron (her 1 sn): `enabled AND next_run_at <= now()` satırları `FOR UPDATE SKIP LOCKED` ile alınır → aktif workflow ise execution oluştur (idempotency_key = `schedule:{id}:{planlanan_zaman}`) → `next_run_at` = şimdiden sonraki ilk zaman (kaçan çalıştırmalar tekrar oynatılmaz) → commit sonrası `fc:control`'e `execution.start`
-  - Onay süre aşımı: `approvals.status = pending AND expires_at <= now()`
+  - Bekleme ve onay süre aşımı (her 1 sn): `node_runs.status = waiting AND resume_at <= now()`
   - Yayımlanmamış iş taraması (her 30 sn): 60 sn'den uzun süredir `pending` execution'lar ve `queued` node run'lar yeniden yayımlanır; hedef stream'de okunmamış mesaj varken yayımlanmaz ([ADR-0012](adr/0012-node-runs-as-outbox.md))
 
 ## Ölçekleme

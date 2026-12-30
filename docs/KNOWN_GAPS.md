@@ -21,4 +21,7 @@ Faz 1–3 sonu (Gün 12) itibarıyla çalışmayan ya da sınırlı çalışan k
 | Canlı izleme | Kullanıcı başına WebSocket bağlantı sınırı yok | Gün 21 |
 | Time Travel | Replay her zaman kaynağın workflow sürümünü ve girdisini kullanır; düzeltilmiş yeni sürümle ya da değiştirilmiş girdiyle replay yapılamaz | Planlanmadı |
 | Time Travel | Karşılaştırmada listeler sıraya göre eşleşir: başa eklenen bir kayıt sonrakilerin hepsini farklı gösterir | Planlanmadı |
+| Onay | Karar bildirimi (e-posta vb.) yok; bekleyen onaylar yalnızca arayüzde ve API'de görünür | Planlanmadı |
+| Onay | Bir çalıştırmayı başlatan kişi yetkisi varsa kendi onayını verebilir; birden çok onay veya belirli kişiye atama yok | Planlanmadı |
+| Onay | Bekleme süresi çalıştırma süresine katılır; ortalama süreyi yükseltir | Performans figürleri (Gün 20) |
 | Test | Worker çökmesi süreç içinde canlandırılıyor; gerçek `docker kill` ile denenmedi | Final E2E (Gün 23) |

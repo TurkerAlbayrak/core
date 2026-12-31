@@ -12,6 +12,7 @@ import {
 } from "../executions/queries";
 import { TRIGGER_NAMES } from "../executions/status";
 import { StatusLabel } from "../executions/StatusIcon";
+import { MAIN_BRANCH } from "../workflows/queries";
 import { useWorkspace } from "../workspaces/WorkspaceLayout";
 import { snapshot, useEditor } from "./store";
 
@@ -21,7 +22,15 @@ const RUN_PARAM = "run";
 export function useRunId(): [string | null, (id: string | null) => void] {
   const [params, setParams] = useSearchParams();
   const show = (id: string | null) => {
-    setParams(id === null ? {} : { [RUN_PARAM]: id }, { replace: true });
+    setParams(
+      (current) => {
+        // The other parameters (the branch) stay as they are.
+        if (id === null) current.delete(RUN_PARAM);
+        else current.set(RUN_PARAM, id);
+        return current;
+      },
+      { replace: true },
+    );
   };
   return [params.get(RUN_PARAM), show];
 }
@@ -56,6 +65,8 @@ export function RunBar({ run, error }: { run: Run | undefined; error: Error | nu
 function Start({ workflowId }: { workflowId: string }) {
   const { workspace } = useWorkspace();
   const dirty = useEditor((state) => snapshot(state) !== state.saved);
+  // A run from here is a run of what is on the canvas, not of what main has.
+  const versionId = useEditor((state) => (state.branch === MAIN_BRANCH ? null : state.versionId));
   const [, show] = useRunId();
   const execute = useExecuteWorkflow(workspace.id);
   const [text, setText] = useState("");
@@ -68,7 +79,7 @@ function Start({ workflowId }: { workflowId: string }) {
       return;
     }
     execute.mutate(
-      { workflowId, input },
+      { workflowId, versionId, input },
       {
         onSuccess: ({ id }) => {
           show(id);

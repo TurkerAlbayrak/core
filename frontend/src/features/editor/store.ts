@@ -27,6 +27,7 @@ export type EditorInput = {
   catalog: Catalog;
   readOnly: boolean;
   workflowId: string | null;
+  branch: string;
   versionId: string | null;
   name: string;
   definition: Definition;
@@ -36,6 +37,8 @@ export type EditorState = Graph & {
   catalog: Catalog;
   readOnly: boolean;
   workflowId: string | null;
+  /** The branch that saves go to. */
+  branch: string;
   /** The version the edits are based on; the server refuses to overwrite a newer one. */
   versionId: string | null;
   name: string;

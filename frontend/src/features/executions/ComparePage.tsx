@@ -5,6 +5,7 @@ import { errorMessage } from "../../api/errors";
 import { formatDateTime, formatDuration } from "../../lib/format";
 import { useWorkspace } from "../workspaces/WorkspaceLayout";
 import { findChanges } from "./changes";
+import { ChangesTable } from "./ChangesTable";
 import {
   type Execution,
   type ExecutionDiff,
@@ -23,7 +24,6 @@ const PART_NAMES: Record<NodeDiff["changed"][number], string> = {
   error: "Hata",
 };
 const MAX_CHANGES = 100;
-const MAX_VALUE = 300;
 
 export function ComparePage() {
   const { executionId = "", otherId = "" } = useParams();
@@ -208,43 +208,5 @@ function Changes({ nodeId, leftId, rightId }: { nodeId: string; leftId: string; 
   const changes = findChanges(content(left.data.at(-1)), content(right.data.at(-1)), MAX_CHANGES);
   if (changes.length === 0)
     return <p className="text-muted">Verileri aynı, yalnızca durumu farklı.</p>;
-  return (
-    <div className="grid gap-2">
-      <table aria-label={`${nodeId} farkları`} className="w-full table-fixed text-left text-xs">
-        <thead className="text-muted">
-          <tr>
-            <th scope="col" className="py-1 pr-4 font-medium">
-              Alan
-            </th>
-            <th scope="col" className="py-1 pr-4 font-medium">
-              A
-            </th>
-            <th scope="col" className="py-1 font-medium">
-              B
-            </th>
-          </tr>
-        </thead>
-        <tbody className="align-top font-mono">
-          {changes.map(({ path, before, after }) => (
-            <tr key={path} className="border-t border-line">
-              <th scope="row" className="py-1 pr-4 font-normal break-words">
-                {path}
-              </th>
-              <td className="py-1 pr-4 break-words">{show(before)}</td>
-              <td className="py-1 break-words">{show(after)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {changes.length === MAX_CHANGES && (
-        <p className="text-muted">Yalnızca ilk {MAX_CHANGES} fark gösteriliyor.</p>
-      )}
-    </div>
-  );
-}
-
-function show(value: unknown): string {
-  if (value === undefined) return "—";
-  const text = JSON.stringify(value);
-  return text.length > MAX_VALUE ? `${text.slice(0, MAX_VALUE)}…` : text;
+  return <ChangesTable label={`${nodeId} farkları`} changes={changes} limit={MAX_CHANGES} />;
 }

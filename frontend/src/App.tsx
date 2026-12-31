@@ -14,6 +14,8 @@ import { EditWorkflowPage, NewWorkflowPage } from "./features/editor/EditorPage"
 import { ComparePage } from "./features/executions/ComparePage";
 import { ExecutionPage } from "./features/executions/ExecutionPage";
 import { ExecutionsPage } from "./features/executions/ExecutionsPage";
+import { CompareVersionsPage } from "./features/versions/CompareVersionsPage";
+import { VersionsPage } from "./features/versions/VersionsPage";
 import { WorkflowsPage } from "./features/workflows/WorkflowsPage";
 import { HomeRedirect } from "./features/workspaces/HomeRedirect";
 import { MeGate } from "./features/workspaces/MeGate";
@@ -51,6 +53,11 @@ function Pages() {
                 <Route path="workflows" element={<WorkflowsPage />} />
                 <Route path="workflows/new" element={<NewWorkflowPage />} />
                 <Route path="workflows/:workflowId" element={<EditWorkflowPage />} />
+                <Route path="workflows/:workflowId/versions" element={<VersionsPage />} />
+                <Route
+                  path="workflows/:workflowId/versions/:versionId/compare/:otherId"
+                  element={<CompareVersionsPage />}
+                />
                 <Route path="approvals" element={<ApprovalsPage />} />
                 <Route path="executions" element={<ExecutionsPage />} />
                 <Route path="executions/:executionId" element={<ExecutionPage />} />

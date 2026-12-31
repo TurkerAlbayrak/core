@@ -13,6 +13,11 @@ export function canEditWorkflows(role: Membership["role"]): boolean {
   return role === "owner" || role === "admin" || role === "editor";
 }
 
+/** Mirrors the `production.promote` permission. */
+export function canPromoteToProduction(role: Membership["role"]): boolean {
+  return role === "owner" || role === "admin";
+}
+
 /** Mirrors the `approvals.decide` permission. */
 export function canDecideApprovals(role: Membership["role"]): boolean {
   return role === "owner" || role === "admin" || role === "approver";

@@ -41,6 +41,7 @@ function editorOf(definition: Definition) {
     catalog: CATALOG,
     readOnly: false,
     workflowId: "w1",
+    branch: "main",
     versionId: "v1",
     name: "Routing",
     definition,

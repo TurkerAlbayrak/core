@@ -1,14 +1,17 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { ApiError, errorMessage } from "../../api/errors";
 import { Button } from "../../components/Button";
+import { useBranchHead } from "../versions/queries";
 import {
+  MAIN_BRANCH,
   type NodeType,
   useNodeCatalog,
   useSaveWorkflow,
   useWorkflow,
+  type Version,
   type WorkflowDetail,
 } from "../workflows/queries";
 import { useRun } from "../executions/queries";
@@ -34,7 +37,7 @@ import { ProblemsContext, useProblems } from "./useProblems";
 export function NewWorkflowPage() {
   const catalog = useNodeCatalog();
   if (!catalog.data) return <Loading error={catalog.error} retry={() => void catalog.refetch()} />;
-  return <Editor types={catalog.data} workflow={null} />;
+  return <Editor types={catalog.data} workflow={null} branch={MAIN_BRANCH} version={null} />;
 }
 
 export function EditWorkflowPage() {
@@ -42,23 +45,32 @@ export function EditWorkflowPage() {
   const { workspace } = useWorkspace();
   const catalog = useNodeCatalog();
   const workflow = useWorkflow(workspace.id, workflowId);
+  const [params] = useSearchParams();
+  const branch = params.get("branch") ?? MAIN_BRANCH;
+  const onMain = branch === MAIN_BRANCH;
+  const head = useBranchHead(workspace.id, workflowId, onMain ? null : branch);
 
-  const error = catalog.error ?? workflow.error;
+  const error = catalog.error ?? workflow.error ?? head.error;
   // A cached copy may be an old version, and saving on top of it would be refused.
-  if (error || !catalog.data || !workflow.data || !workflow.isFetchedAfterMount) {
+  const fresh = workflow.isFetchedAfterMount && (onMain || head.isFetchedAfterMount);
+  const version = onMain ? workflow.data?.active_version : head.data;
+  if (error || !catalog.data || !workflow.data || version === undefined || !fresh) {
     const retry = () => {
       if (catalog.error) void catalog.refetch();
       if (workflow.error) void workflow.refetch();
+      if (head.error) void head.refetch();
     };
     return <Loading error={error} retry={retry} />;
   }
   return (
     <Editor
-      // Another workflow, or a newer version loaded on request, starts a new editor.
-      key={`${workflow.data.id} ${workflow.data.active_version_id ?? ""}`}
+      // Another workflow or branch, or a newer version loaded on request, starts a new editor.
+      key={`${workflow.data.id} ${branch} ${version?.id ?? ""}`}
       types={catalog.data}
       workflow={workflow.data}
-      reload={() => void workflow.refetch()}
+      branch={branch}
+      version={version}
+      reload={() => void (onMain ? workflow : head).refetch()}
     />
   );
 }
@@ -80,10 +92,14 @@ function Loading({ error, retry }: { error: Error | null; retry: () => void }) {
 function Editor({
   types,
   workflow,
+  branch,
+  version,
   reload,
 }: {
   types: NodeType[];
   workflow: WorkflowDetail | null;
+  branch: string;
+  version: Version | null;
   reload?: () => void;
 }) {
   const { role } = useWorkspace();
@@ -92,11 +108,11 @@ function Editor({
       catalog: new Map(types.map((type) => [type.type, type])),
       readOnly: !canEditWorkflows(role),
       workflowId: workflow?.id ?? null,
-      versionId: workflow?.active_version_id ?? null,
+      branch,
+      versionId: version?.id ?? null,
       name: workflow?.name ?? "",
       // The server only stores definitions it has validated.
-      definition:
-        (workflow?.active_version?.definition as Definition | undefined) ?? EMPTY_DEFINITION,
+      definition: (version?.definition as Definition | undefined) ?? EMPTY_DEFINITION,
     }),
   );
   return (
@@ -141,14 +157,14 @@ function Workbench({ reload }: { reload: (() => void) | undefined }) {
     }
     const definition = currentDefinition(state);
     const sent = snapshot(state);
-    const { workflowId, versionId, name } = state;
+    const { workflowId, branch, versionId, name } = state;
     save.mutate(
-      { workflowId, baseVersionId: versionId, name, definition },
+      { workflowId, branch, baseVersionId: versionId, name, definition },
       {
         onSuccess: (saved) => {
-          state.markSaved(sent, saved.id, saved.active_version_id);
+          state.markSaved(sent, saved.workflowId, saved.versionId);
           if (workflowId === null)
-            void navigate(`/w/${workspace.slug}/workflows/${saved.id}`, { replace: true });
+            void navigate(`/w/${workspace.slug}/workflows/${saved.workflowId}`, { replace: true });
         },
         onError: (error) => {
           const rejected = rejectedProblems(error, definition);
@@ -183,6 +199,8 @@ function Toolbar({ saving, onSave }: { saving: boolean; onSave: () => void }) {
   const name = useEditor((state) => state.name);
   const readOnly = useEditor((state) => state.readOnly);
   const dirty = useEditor((state) => snapshot(state) !== state.saved);
+  const workflowId = useEditor((state) => state.workflowId);
+  const branch = useEditor((state) => state.branch);
   const nameMissing = useEditor((state) => state.showProblems && !state.name.trim());
   const { rename } = useEditorStore().getState();
   return (
@@ -190,12 +208,21 @@ function Toolbar({ saving, onSave }: { saving: boolean; onSave: () => void }) {
       <Link to={`/w/${workspace.slug}/workflows`} className="text-sm text-accent underline">
         İş akışları
       </Link>
+      {workflowId !== null && (
+        <Link
+          to={`/w/${workspace.slug}/workflows/${workflowId}/versions?branch=${branch}`}
+          className="text-sm text-accent underline"
+        >
+          Sürümler ({branch})
+        </Link>
+      )}
       <input
         aria-label="İş akışı adı"
         aria-invalid={nameMissing}
         placeholder={nameMissing ? "Bir ad yazın" : "İş akışı adı"}
         maxLength={100}
-        readOnly={readOnly}
+        // The name belongs to the workflow, not to a version of it.
+        readOnly={readOnly || branch !== MAIN_BRANCH}
         className="h-10 min-w-40 flex-1 rounded-md border border-line bg-surface px-3 font-medium aria-invalid:border-danger"
         value={name}
         onChange={(event) => {

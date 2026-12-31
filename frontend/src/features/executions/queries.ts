@@ -89,13 +89,20 @@ export function useNodeAttempts(workspaceId: string, executionId: string, nodeId
   });
 }
 
+type ExecuteRequest = {
+  workflowId: string;
+  /** `null` runs the active version. */
+  versionId: string | null;
+  input: Record<string, unknown>;
+};
+
 export function useExecuteWorkflow(workspaceId: string) {
   return useMutation({
-    mutationFn: ({ workflowId, input }: { workflowId: string; input: Record<string, unknown> }) =>
+    mutationFn: ({ workflowId, versionId, input }: ExecuteRequest) =>
       unwrap(
         api.POST("/api/v1/workspaces/{workspace_id}/workflows/{workflow_id}/execute", {
           params: { path: { workspace_id: workspaceId, workflow_id: workflowId } },
-          body: { input },
+          body: versionId === null ? { input } : { input, version_id: versionId },
         }),
       ),
   });

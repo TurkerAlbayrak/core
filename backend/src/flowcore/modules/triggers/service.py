@@ -22,6 +22,7 @@ from flowcore.modules.triggers.models import Schedule
 from flowcore.modules.triggers.schemas import ScheduleCreate, ScheduleUpdate
 from flowcore.modules.workflows import service as workflows
 from flowcore.modules.workflows.models import Workflow, WorkflowVersion
+from flowcore.modules.workflows.repository import live_versions
 from flowcore.modules.workspaces.service import Access
 
 logger = get_logger(__name__)
@@ -183,13 +184,5 @@ async def start_due_schedules(
 
 
 async def runnable_version(session: AsyncSession, workflow_id: uuid.UUID) -> WorkflowVersion | None:
-    """The active version of an active, not deleted workflow."""
-    workflow = await session.get(Workflow, workflow_id)
-    if (
-        workflow is None
-        or workflow.is_deleted
-        or not workflow.is_active
-        or workflow.active_version_id is None
-    ):
-        return None
-    return await session.get(WorkflowVersion, workflow.active_version_id)
+    """The live version of a workflow; ``None`` if it is inactive or deleted."""
+    return await session.scalar(live_versions().where(Workflow.id == workflow_id))

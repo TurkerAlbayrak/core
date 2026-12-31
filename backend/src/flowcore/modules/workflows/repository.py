@@ -2,11 +2,17 @@
 
 import uuid
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, and_, func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from flowcore.core.pagination import CursorParams, Page, paginate
-from flowcore.modules.workflows.models import Workflow, WorkflowVersion
+from flowcore.modules.workflows.models import (
+    Workflow,
+    WorkflowEnv,
+    WorkflowEnvironment,
+    WorkflowVersion,
+)
 
 
 def _live_workflows(workspace_id: uuid.UUID) -> Select[Workflow]:
@@ -55,13 +61,61 @@ async def get_version(
     )
 
 
-async def latest_version_number(session: AsyncSession, workflow_id: uuid.UUID, branch: str) -> int:
-    number = await session.scalar(
-        select(func.max(WorkflowVersion.number)).where(
-            WorkflowVersion.workflow_id == workflow_id, WorkflowVersion.branch == branch
+async def branch_head(
+    session: AsyncSession, workflow_id: uuid.UUID, branch: str
+) -> WorkflowVersion | None:
+    """The newest version of a branch; ``None`` if there is no such branch."""
+    return await session.scalar(
+        select(WorkflowVersion)
+        .where(WorkflowVersion.workflow_id == workflow_id, WorkflowVersion.branch == branch)
+        .order_by(WorkflowVersion.number.desc())
+        .limit(1)
+    )
+
+
+async def list_branch_heads(session: AsyncSession, workflow_id: uuid.UUID) -> list[WorkflowVersion]:
+    """The newest version of every branch, by branch name."""
+    result = await session.scalars(
+        select(WorkflowVersion)
+        .where(WorkflowVersion.workflow_id == workflow_id)
+        .ext(distinct_on(WorkflowVersion.branch))
+        .order_by(WorkflowVersion.branch, WorkflowVersion.number.desc())
+    )
+    return list(result.all())
+
+
+async def list_environments(
+    session: AsyncSession, workflow_id: uuid.UUID
+) -> dict[WorkflowEnv, tuple[WorkflowEnvironment, WorkflowVersion]]:
+    """The environments that have a version."""
+    rows = await session.execute(
+        select(WorkflowEnvironment, WorkflowVersion)
+        .join(WorkflowVersion, WorkflowVersion.id == WorkflowEnvironment.version_id)
+        .where(WorkflowEnvironment.workflow_id == workflow_id)
+    )
+    return {environment.env: (environment, version) for environment, version in rows}
+
+
+def live_versions() -> Select[WorkflowVersion]:
+    """What triggers run: for each active workflow, its production version, or its active
+    version while nothing is assigned to production."""
+    return (
+        select(WorkflowVersion)
+        .join(Workflow, Workflow.id == WorkflowVersion.workflow_id)
+        .outerjoin(
+            WorkflowEnvironment,
+            and_(
+                WorkflowEnvironment.workflow_id == Workflow.id,
+                WorkflowEnvironment.env == WorkflowEnv.PRODUCTION,
+            ),
+        )
+        .where(
+            Workflow.is_active,
+            Workflow.deleted_at.is_(None),
+            WorkflowVersion.id
+            == func.coalesce(WorkflowEnvironment.version_id, Workflow.active_version_id),
         )
     )
-    return number or 0
 
 
 async def list_versions(

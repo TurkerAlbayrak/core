@@ -705,6 +705,76 @@ export interface paths {
         patch: operations["update_workflow_api_v1_workspaces__workspace_id__workflows__workflow_id__patch"];
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/workflows/{workflow_id}/branches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Branches
+         * @description ``main`` first, then by name.
+         */
+        get: operations["list_branches_api_v1_workspaces__workspace_id__workflows__workflow_id__branches_get"];
+        put?: never;
+        /**
+         * Create Branch
+         * @description Start a branch; its version 1 is a copy of the version it starts from.
+         */
+        post: operations["create_branch_api_v1_workspaces__workspace_id__workflows__workflow_id__branches_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/workflows/{workflow_id}/environments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Environments
+         * @description Every environment; ``version`` is null where nothing is assigned.
+         */
+        get: operations["list_environments_api_v1_workspaces__workspace_id__workflows__workflow_id__environments_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/workflows/{workflow_id}/environments/{env}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Assign Environment
+         * @description Choose the version an environment runs. Production needs the admin role.
+         *
+         *     Webhooks, schedules and events run the production version.
+         */
+        put: operations["assign_environment_api_v1_workspaces__workspace_id__workflows__workflow_id__environments__env__put"];
+        post?: never;
+        /**
+         * Clear Environment
+         * @description Without a production version, triggers run the active version again.
+         */
+        delete: operations["clear_environment_api_v1_workspaces__workspace_id__workflows__workflow_id__environments__env__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/workflows/{workflow_id}/execute": {
         parameters: {
             query?: never;
@@ -716,9 +786,31 @@ export interface paths {
         put?: never;
         /**
          * Execute Workflow
-         * @description Run the active version in the background; poll the execution for its result.
+         * @description Run a version in the background, by default the active one; poll for the result.
          */
         post: operations["execute_workflow_api_v1_workspaces__workspace_id__workflows__workflow_id__execute_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/workflows/{workflow_id}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rollback
+         * @description Save an earlier version, or one of another branch, as the newest version of a branch.
+         *
+         *     Answers 200 without a new version if the branch already ends with the same definition.
+         */
+        post: operations["rollback_api_v1_workspaces__workspace_id__workflows__workflow_id__rollback_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -777,6 +869,30 @@ export interface paths {
          * @description Newest first, without definitions.
          */
         get: operations["list_versions_api_v1_workspaces__workspace_id__workflows__workflow_id__versions_get"];
+        put?: never;
+        /**
+         * Save Version
+         * @description Save a definition on a branch; one equal to its newest version answers 200.
+         */
+        post: operations["save_version_api_v1_workspaces__workspace_id__workflows__workflow_id__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/workflows/{workflow_id}/versions/{left_id}/diff/{right_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Diff Versions
+         * @description Nodes and edges added, removed or changed from the left version to the right one.
+         */
+        get: operations["diff_versions_api_v1_workspaces__workspace_id__workflows__workflow_id__versions__left_id__diff__right_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1028,6 +1144,34 @@ export interface components {
          * @enum {string}
          */
         ApprovalStatus: "pending" | "approved" | "rejected" | "expired" | "cancelled";
+        /** BranchCreate */
+        BranchCreate: {
+            /**
+             * From Version Id
+             * @description Version to start from; the active version by default
+             */
+            from_version_id?: string | null;
+            /**
+             * Message
+             * @description Note for the branch's first version
+             * @default
+             */
+            message: string;
+            /** Name */
+            name: string;
+        };
+        /** BranchOut */
+        BranchOut: {
+            /** @description Newest version of the branch */
+            head: components["schemas"]["VersionSummaryOut"];
+            /** Name */
+            name: string;
+        };
+        /**
+         * Change
+         * @enum {string}
+         */
+        Change: "added" | "removed" | "changed";
         /** DayCounts */
         DayCounts: {
             /**
@@ -1106,6 +1250,18 @@ export interface components {
             /** Size */
             size: number;
         };
+        /** EdgeChangeOut */
+        EdgeChangeOut: {
+            change: components["schemas"]["Change"];
+            /** Source */
+            source: string;
+            /** Source Port */
+            source_port: string;
+            /** Target */
+            target: string;
+            /** Target Port */
+            target_port: string;
+        };
         /** Envelope[ApiKeyCreated] */
         Envelope_ApiKeyCreated_: {
             data: components["schemas"]["ApiKeyCreated"];
@@ -1116,9 +1272,19 @@ export interface components {
             data: components["schemas"]["ApprovalOut"];
             meta?: components["schemas"]["Meta"];
         };
+        /** Envelope[BranchOut] */
+        Envelope_BranchOut_: {
+            data: components["schemas"]["BranchOut"];
+            meta?: components["schemas"]["Meta"];
+        };
         /** Envelope[DeadLetterOut] */
         Envelope_DeadLetterOut_: {
             data: components["schemas"]["DeadLetterOut"];
+            meta?: components["schemas"]["Meta"];
+        };
+        /** Envelope[EnvironmentOut] */
+        Envelope_EnvironmentOut_: {
+            data: components["schemas"]["EnvironmentOut"];
             meta?: components["schemas"]["Meta"];
         };
         /** Envelope[ExecutionDiffOut] */
@@ -1181,9 +1347,19 @@ export interface components {
             data: components["schemas"]["ValidationOut"];
             meta?: components["schemas"]["Meta"];
         };
+        /** Envelope[VersionDiffOut] */
+        Envelope_VersionDiffOut_: {
+            data: components["schemas"]["VersionDiffOut"];
+            meta?: components["schemas"]["Meta"];
+        };
         /** Envelope[VersionOut] */
         Envelope_VersionOut_: {
             data: components["schemas"]["VersionOut"];
+            meta?: components["schemas"]["Meta"];
+        };
+        /** Envelope[VersionSummaryOut] */
+        Envelope_VersionSummaryOut_: {
+            data: components["schemas"]["VersionSummaryOut"];
             meta?: components["schemas"]["Meta"];
         };
         /** Envelope[WebhookAccepted] */
@@ -1224,10 +1400,22 @@ export interface components {
             data: components["schemas"]["ApprovalOut"][];
             meta?: components["schemas"]["Meta"];
         };
+        /** Envelope[list[BranchOut]] */
+        Envelope_list_BranchOut__: {
+            /** Data */
+            data: components["schemas"]["BranchOut"][];
+            meta?: components["schemas"]["Meta"];
+        };
         /** Envelope[list[DeadLetterOut]] */
         Envelope_list_DeadLetterOut__: {
             /** Data */
             data: components["schemas"]["DeadLetterOut"][];
+            meta?: components["schemas"]["Meta"];
+        };
+        /** Envelope[list[EnvironmentOut]] */
+        Envelope_list_EnvironmentOut__: {
+            /** Data */
+            data: components["schemas"]["EnvironmentOut"][];
             meta?: components["schemas"]["Meta"];
         };
         /** Envelope[list[ExecutionListOut]] */
@@ -1302,6 +1490,23 @@ export interface components {
             data: components["schemas"]["WorkflowOut"][];
             meta?: components["schemas"]["Meta"];
         };
+        /** EnvironmentAssign */
+        EnvironmentAssign: {
+            /**
+             * Version Id
+             * Format: uuid
+             */
+            version_id: string;
+        };
+        /** EnvironmentOut */
+        EnvironmentOut: {
+            env: components["schemas"]["WorkflowEnv"];
+            /** Updated At */
+            updated_at?: string | null;
+            /** Updated By */
+            updated_by?: string | null;
+            version: components["schemas"]["VersionSummaryOut"] | null;
+        };
         /** ErrorBody */
         ErrorBody: {
             /** Code */
@@ -1328,6 +1533,8 @@ export interface components {
         };
         /** ExecuteRequest */
         ExecuteRequest: {
+            /** @description Run this environment's version */
+            env?: components["schemas"]["WorkflowEnv"] | null;
             /**
              * Input
              * @description Payload; the trigger receives it as its only item
@@ -1335,6 +1542,11 @@ export interface components {
             input?: {
                 [key: string]: unknown;
             };
+            /**
+             * Version Id
+             * @description Run this version, e.g. of a branch; not together with ``env``
+             */
+            version_id?: string | null;
         };
         /** ExecutionActivity */
         ExecutionActivity: {
@@ -1606,6 +1818,25 @@ export interface components {
          * @enum {string}
          */
         NodeCategory: "trigger" | "logic" | "data" | "integration";
+        /** NodeChangeOut */
+        NodeChangeOut: {
+            /** After */
+            after: {
+                [key: string]: unknown;
+            } | null;
+            /** Before */
+            before: {
+                [key: string]: unknown;
+            } | null;
+            change: components["schemas"]["Change"];
+            /**
+             * Changed
+             * @description What differs in a changed node
+             */
+            changed: components["schemas"]["NodeField"][];
+            /** Node Id */
+            node_id: string;
+        };
         /** NodeDiffOut */
         NodeDiffOut: {
             /** Changed */
@@ -1616,6 +1847,11 @@ export interface components {
             node_id: string;
             right: components["schemas"]["NodeSideOut"] | null;
         };
+        /**
+         * NodeField
+         * @enum {string}
+         */
+        NodeField: "type" | "name" | "config" | "retry" | "timeout_seconds";
         /** NodeRunDetailOut */
         NodeRunDetailOut: {
             /** Attempt */
@@ -1815,6 +2051,31 @@ export interface components {
              */
             nodes?: string[];
         };
+        /** RollbackRequest */
+        RollbackRequest: {
+            /**
+             * Base Version Id
+             * @description Newest version you know; a newer one on the branch answers 409
+             */
+            base_version_id?: string | null;
+            /**
+             * Branch
+             * @description Branch that receives it
+             * @default main
+             */
+            branch: string;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /**
+             * Version Id
+             * Format: uuid
+             * @description Version to restore, of any branch
+             */
+            version_id: string;
+        };
         /** ScheduleCreate */
         ScheduleCreate: {
             /**
@@ -1980,6 +2241,45 @@ export interface components {
             workflow_id: string;
             /** Workflow Name */
             workflow_name: string;
+        };
+        /** VersionCreate */
+        VersionCreate: {
+            /**
+             * Base Version Id
+             * @description Version the edit started from; a newer version on the branch answers 409
+             */
+            base_version_id?: string | null;
+            /**
+             * Branch
+             * @default main
+             */
+            branch: string;
+            /**
+             * Definition
+             * @description Workflow definition (nodes, edges); see the validate endpoint
+             */
+            definition: {
+                [key: string]: unknown;
+            };
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+        };
+        /** VersionDiffOut */
+        VersionDiffOut: {
+            /** Edges */
+            edges: components["schemas"]["EdgeChangeOut"][];
+            /**
+             * Layout Changed
+             * @description Positions in the editor differ
+             */
+            layout_changed: boolean;
+            left: components["schemas"]["VersionSummaryOut"];
+            /** Nodes */
+            nodes: components["schemas"]["NodeChangeOut"][];
+            right: components["schemas"]["VersionSummaryOut"];
         };
         /** VersionOut */
         VersionOut: {
@@ -2191,6 +2491,11 @@ export interface components {
              */
             updated_at: string;
         };
+        /**
+         * WorkflowEnv
+         * @enum {string}
+         */
+        WorkflowEnv: "development" | "staging" | "production";
         /** WorkflowOut */
         WorkflowOut: {
             /** Active Version Id */
@@ -4153,6 +4458,219 @@ export interface operations {
             };
         };
     };
+    list_branches_api_v1_workspaces__workspace_id__workflows__workflow_id__branches_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_list_BranchOut__"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_branch_api_v1_workspaces__workspace_id__workflows__workflow_id__branches_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BranchCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_BranchOut_"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_environments_api_v1_workspaces__workspace_id__workflows__workflow_id__environments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_list_EnvironmentOut__"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    assign_environment_api_v1_workspaces__workspace_id__workflows__workflow_id__environments__env__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+                env: components["schemas"]["WorkflowEnv"];
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnvironmentAssign"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_EnvironmentOut_"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    clear_environment_api_v1_workspaces__workspace_id__workflows__workflow_id__environments__env__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+                env: components["schemas"]["WorkflowEnv"];
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     execute_workflow_api_v1_workspaces__workspace_id__workflows__workflow_id__execute_post: {
         parameters: {
             query?: never;
@@ -4179,6 +4697,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_ExecutionOut_"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    rollback_api_v1_workspaces__workspace_id__workflows__workflow_id__rollback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_VersionSummaryOut_"];
                 };
             };
             /** @description Unprocessable Entity */
@@ -4438,6 +5001,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_list_VersionSummaryOut__"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    save_version_api_v1_workspaces__workspace_id__workflows__workflow_id__versions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_VersionOut_"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Default Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    diff_versions_api_v1_workspaces__workspace_id__workflows__workflow_id__versions__left_id__diff__right_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workflow_id: string;
+                left_id: string;
+                right_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_VersionDiffOut_"];
                 };
             };
             /** @description Unprocessable Entity */

@@ -38,6 +38,7 @@ def test_each_request_gets_a_working_session(database_url: str) -> None:
         "schedules",
         "users",
         "webhooks",
+        "workflow_environments",
         "workflow_versions",
         "workflows",
         "workspace_members",

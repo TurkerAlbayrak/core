@@ -4,18 +4,29 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from flowcore.modules.executions.data import contains_nul
 from flowcore.modules.executions.diff import Part
 from flowcore.modules.executions.models import DeadLetterReason, DeadLetterStatus, TriggerType
 from flowcore.modules.executions.state import ExecutionStatus, NodeRunStatus
+from flowcore.modules.workflows.models import WorkflowEnv
 
 
 class ExecuteRequest(BaseModel):
     input: dict[str, Any] = Field(
         default_factory=dict, description="Payload; the trigger receives it as its only item"
     )
+    env: WorkflowEnv | None = Field(default=None, description="Run this environment's version")
+    version_id: uuid.UUID | None = Field(
+        default=None, description="Run this version, e.g. of a branch; not together with ``env``"
+    )
+
+    @model_validator(mode="after")
+    def _one_choice(self) -> "ExecuteRequest":
+        if self.env is not None and self.version_id is not None:
+            raise ValueError("Give either env or version_id, not both")
+        return self
 
     @field_validator("input")
     @classmethod

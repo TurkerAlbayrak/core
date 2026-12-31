@@ -8,13 +8,13 @@ is fan-out: each listener gets its own execution with the same payload. With an
 import uuid
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from flowcore.core.logging import get_logger
 from flowcore.modules.executions.models import Execution, TriggerType
 from flowcore.modules.executions.service import record_execution
 from flowcore.modules.workflows.models import Workflow, WorkflowVersion
+from flowcore.modules.workflows.repository import live_versions
 from flowcore.modules.workspaces.service import Access
 
 logger = get_logger(__name__)
@@ -23,15 +23,12 @@ logger = get_logger(__name__)
 async def listeners(
     session: AsyncSession, workspace_id: uuid.UUID, event: str
 ) -> list[WorkflowVersion]:
-    """Active versions of active workflows whose event trigger listens to ``event``."""
+    """Live versions of active workflows whose event trigger listens to ``event``."""
     listening = {"nodes": [{"type": "trigger.event", "config": {"event": event}}]}
     result = await session.scalars(
-        select(WorkflowVersion)
-        .join(Workflow, Workflow.active_version_id == WorkflowVersion.id)
+        live_versions()
         .where(
             Workflow.workspace_id == workspace_id,
-            Workflow.is_active,
-            Workflow.deleted_at.is_(None),
             # jsonb containment, so the definition is matched inside PostgreSQL.
             WorkflowVersion.definition.contains(listening),
         )

@@ -24,7 +24,7 @@ from flowcore.modules.executions.models import (
 from flowcore.modules.executions.state import ExecutionStatus
 from flowcore.modules.executions.tasks import Decision
 from flowcore.modules.workflows import service as workflows
-from flowcore.modules.workflows.models import WorkflowVersion
+from flowcore.modules.workflows.models import WorkflowEnv, WorkflowVersion
 from flowcore.modules.workspaces.service import Access
 
 logger = get_logger(__name__)
@@ -53,12 +53,21 @@ async def execute_workflow(
     *,
     payload: dict[str, Any],
     idempotency_key: str | None,
+    env: WorkflowEnv | None = None,
+    version_id: uuid.UUID | None = None,
 ) -> tuple[Execution, bool]:
-    """Record a pending execution of the active version; ``True`` if it is new."""
-    _, version = await workflows.get_workflow(session, access, workflow_id)
+    """Record a pending execution of ``version_id``, of the version of ``env`` or else of the
+    active version; ``True`` if it is new."""
+    version: WorkflowVersion | None
+    if version_id is not None:
+        version = await workflows.get_version(session, access, workflow_id, version_id)
+    elif env is not None:
+        version = await workflows.environment_version(session, access, workflow_id, env)
+    else:
+        _, version = await workflows.get_workflow(session, access, workflow_id)
     if version is None:  # pragma: no cover - every workflow is created with a version
         raise ConflictError("Workflow has no version to run", code="workflow.no_version")
-    return await record_execution(
+    execution, created = await record_execution(
         session,
         version,
         workspace_id=access.workspace.id,
@@ -66,6 +75,17 @@ async def execute_workflow(
         payload=payload,
         idempotency_key=idempotency_key,
         created_by=access.actor_id,
+    )
+    # The active version and an environment's may have moved on since the first request, so
+    # only a version named by the caller makes the request a different one.
+    if version_id is not None and execution.workflow_version_id != version_id:
+        raise _key_reused()
+    return execution, created
+
+
+def _key_reused() -> ConflictError:
+    return ConflictError(
+        "Idempotency key was already used for a different request", code="conflict.idempotency"
     )
 
 
@@ -147,10 +167,7 @@ def new_execution(
 
 def _replayed(existing: Execution, workflow_id: uuid.UUID, payload: dict[str, Any]) -> Execution:
     if existing.workflow_id != workflow_id or existing.input != payload:
-        raise ConflictError(
-            "Idempotency key was already used for a different request",
-            code="conflict.idempotency",
-        )
+        raise _key_reused()
     return existing
 
 

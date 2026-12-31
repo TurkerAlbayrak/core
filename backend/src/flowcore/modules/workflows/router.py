@@ -1,17 +1,26 @@
-"""Workflow CRUD, validation and version history inside a workspace."""
+"""Workflow CRUD, validation, versions, branches and environments inside a workspace."""
 
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from flowcore.core.deps import CursorDep, SessionDep
 from flowcore.core.responses import Envelope, Meta
 from flowcore.modules.workflows import service
-from flowcore.modules.workflows.models import Workflow, WorkflowVersion
+from flowcore.modules.workflows.models import Workflow, WorkflowEnv, WorkflowVersion
 from flowcore.modules.workflows.schemas import (
+    BranchCreate,
+    BranchOut,
+    EdgeChangeOut,
+    EnvironmentAssign,
+    EnvironmentOut,
     IssueOut,
+    NodeChangeOut,
+    RollbackRequest,
     ValidationOut,
+    VersionCreate,
+    VersionDiffOut,
     VersionOut,
     VersionSummaryOut,
     WorkflowCreate,
@@ -133,3 +142,147 @@ async def get_version(
 ) -> Envelope[VersionOut]:
     version = await service.get_version(session, access, workflow_id, version_id)
     return Envelope(data=VersionOut.model_validate(version))
+
+
+@router.post("/{workflow_id}/versions", status_code=status.HTTP_201_CREATED)
+async def save_version(
+    workflow_id: uuid.UUID,
+    body: VersionCreate,
+    access: CanWrite,
+    session: SessionDep,
+    response: Response,
+) -> Envelope[VersionOut]:
+    """Save a definition on a branch; one equal to its newest version answers 200."""
+    version, created = await service.save_version(
+        session,
+        access,
+        workflow_id,
+        branch=body.branch,
+        definition=body.definition,
+        message=body.message,
+        base_version_id=body.base_version_id,
+    )
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    return Envelope(data=VersionOut.model_validate(version))
+
+
+@router.get("/{workflow_id}/versions/{left_id}/diff/{right_id}")
+async def diff_versions(
+    workflow_id: uuid.UUID,
+    left_id: uuid.UUID,
+    right_id: uuid.UUID,
+    access: CanRead,
+    session: SessionDep,
+) -> Envelope[VersionDiffOut]:
+    """Nodes and edges added, removed or changed from the left version to the right one."""
+    left, right, diff = await service.diff_versions(session, access, workflow_id, left_id, right_id)
+    return Envelope(
+        data=VersionDiffOut(
+            left=VersionSummaryOut.model_validate(left),
+            right=VersionSummaryOut.model_validate(right),
+            nodes=[NodeChangeOut.model_validate(node) for node in diff.nodes],
+            edges=[EdgeChangeOut.model_validate(edge) for edge in diff.edges],
+            layout_changed=diff.layout_changed,
+        )
+    )
+
+
+def _branch(head: WorkflowVersion) -> BranchOut:
+    return BranchOut(name=head.branch, head=VersionSummaryOut.model_validate(head))
+
+
+@router.get("/{workflow_id}/branches")
+async def list_branches(
+    workflow_id: uuid.UUID, access: CanRead, session: SessionDep
+) -> Envelope[list[BranchOut]]:
+    """``main`` first, then by name."""
+    heads = await service.list_branches(session, access, workflow_id)
+    return Envelope(data=[_branch(head) for head in heads])
+
+
+@router.post("/{workflow_id}/branches", status_code=status.HTTP_201_CREATED)
+async def create_branch(
+    workflow_id: uuid.UUID, body: BranchCreate, access: CanWrite, session: SessionDep
+) -> Envelope[BranchOut]:
+    """Start a branch; its version 1 is a copy of the version it starts from."""
+    head = await service.create_branch(
+        session,
+        access,
+        workflow_id,
+        name=body.name,
+        from_version_id=body.from_version_id,
+        message=body.message,
+    )
+    return Envelope(data=_branch(head))
+
+
+@router.post("/{workflow_id}/rollback", status_code=status.HTTP_201_CREATED)
+async def rollback(
+    workflow_id: uuid.UUID,
+    body: RollbackRequest,
+    access: CanWrite,
+    session: SessionDep,
+    response: Response,
+) -> Envelope[VersionSummaryOut]:
+    """Save an earlier version, or one of another branch, as the newest version of a branch.
+
+    Answers 200 without a new version if the branch already ends with the same definition.
+    """
+    version, created = await service.restore_version(
+        session,
+        access,
+        workflow_id,
+        version_id=body.version_id,
+        branch=body.branch,
+        message=body.message,
+        base_version_id=body.base_version_id,
+    )
+    if not created:
+        response.status_code = status.HTTP_200_OK
+    return Envelope(data=VersionSummaryOut.model_validate(version))
+
+
+def _environment(env: WorkflowEnv, assigned: service.Assigned | None) -> EnvironmentOut:
+    if assigned is None:
+        return EnvironmentOut(env=env, version=None)
+    environment, version = assigned
+    return EnvironmentOut(
+        env=env,
+        version=VersionSummaryOut.model_validate(version),
+        updated_by=environment.updated_by,
+        updated_at=environment.updated_at,
+    )
+
+
+@router.get("/{workflow_id}/environments")
+async def list_environments(
+    workflow_id: uuid.UUID, access: CanRead, session: SessionDep
+) -> Envelope[list[EnvironmentOut]]:
+    """Every environment; ``version`` is null where nothing is assigned."""
+    assigned = await service.list_environments(session, access, workflow_id)
+    return Envelope(data=[_environment(env, assigned.get(env)) for env in WorkflowEnv])
+
+
+@router.put("/{workflow_id}/environments/{env}")
+async def assign_environment(
+    workflow_id: uuid.UUID,
+    env: WorkflowEnv,
+    body: EnvironmentAssign,
+    access: CanWrite,
+    session: SessionDep,
+) -> Envelope[EnvironmentOut]:
+    """Choose the version an environment runs. Production needs the admin role.
+
+    Webhooks, schedules and events run the production version.
+    """
+    assigned = await service.assign_environment(session, access, workflow_id, env, body.version_id)
+    return Envelope(data=_environment(env, assigned))
+
+
+@router.delete("/{workflow_id}/environments/{env}", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_environment(
+    workflow_id: uuid.UUID, env: WorkflowEnv, access: CanWrite, session: SessionDep
+) -> None:
+    """Without a production version, triggers run the active version again."""
+    await service.clear_environment(session, access, workflow_id, env)

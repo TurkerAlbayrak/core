@@ -1,9 +1,17 @@
-"""Workflow and immutable workflow version tables (ADR-0005)."""
+"""Workflow, immutable workflow version (ADR-0005) and environment tables."""
 
 import uuid
+from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, UniqueConstraint
+from sqlalchemy import (
+    CheckConstraint,
+    Enum,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -66,3 +74,41 @@ class WorkflowVersion(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     message: Mapped[str] = mapped_column(default="", server_default="")
+
+
+class WorkflowEnv(StrEnum):
+    DEVELOPMENT = "development"
+    STAGING = "staging"
+    PRODUCTION = "production"
+
+
+class WorkflowEnvironment(TimestampMixin, Base):
+    """The version an environment runs. No row: nothing was assigned to it."""
+
+    __tablename__ = "workflow_environments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["version_id", "workflow_id"],
+            ["workflow_versions.id", "workflow_versions.workflow_id"],
+        ),
+    )
+
+    workflow_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workflows.id", ondelete="CASCADE"), primary_key=True
+    )
+    env: Mapped[WorkflowEnv] = mapped_column(
+        # Text with a CHECK constraint, like the other enums.
+        Enum(
+            WorkflowEnv,
+            name="env",
+            native_enum=False,
+            create_constraint=True,
+            length=16,
+            values_callable=lambda envs: [env.value for env in envs],
+        ),
+        primary_key=True,
+    )
+    version_id: Mapped[uuid.UUID]
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )

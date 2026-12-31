@@ -60,13 +60,15 @@ async def execute_workflow(
         ),
     ] = None,
 ) -> Envelope[ExecutionOut]:
-    """Run the active version in the background; poll the execution for its result."""
+    """Run a version in the background, by default the active one; poll for the result."""
     execution, created = await service.execute_workflow(
         session,
         access,
         workflow_id,
         payload=body.input if body else {},
         idempotency_key=idempotency_key,
+        env=body.env if body else None,
+        version_id=body.version_id if body else None,
     )
     if not created:
         response.status_code = status.HTTP_200_OK

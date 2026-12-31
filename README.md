@@ -340,6 +340,10 @@ Invoke-RestMethod "$wsUrl/workflows" -Method Post -Headers $auth -ContentType "a
 | Doğrulama | Benzersiz id, kayıtlı tip, config şeması, tek trigger, var olan node/port'lara kenar, döngü yok (döngü yolu raporlanır), bağlantısız/erişilemeyen node yok, item şeması uyumu, expression sözdizimi, yalnızca `$node`, `$input`, `$execution` değişkenleri ve `{{ $node.<id> }}` yalnızca ata node'lara. Tüm sorunlar tek seferde döner |
 | Expression'lar | Config içindeki `{{ … }}` kısıtlı bir dilde yazılır (ADR-0008): `$node.<id>.output.<alan>`, `$input.items[0]`, `$execution.id`, literal'ler, `== != < <= > >=`, `and / or / not`, `len lower upper now`. `eval`, aritmetik, attribute erişimi yok. Tek bir `{{ }}` olan metin değerin tipini korur, karışık metinde değerler yazıya çevrilir; olmayan yol `null` döner |
 | Sürümler | Her geçerli kayıt değişmez bir `workflow_version` olur (`number`, `parent_version_id`, SHA-256 `checksum`); aynı tanım tekrar kaydedilirse yeni sürüm açılmaz. `base_version_id` eski kalmışsa **409** |
+| Branch'ler | `POST /workflows/{id}/branches` `{"name": "dev", "from_version_id": …}` seçilen (varsayılan: aktif) sürümün kopyasıyla branch açar; `POST /workflows/{id}/versions` `{"branch": "dev", "definition": …}` o branch'e kaydeder. `main`'in son sürümü her zaman workflow'un aktif sürümüdür |
+| Diff | `GET /workflows/{id}/versions/{a}/diff/{b}`: eklenen, silinen ve değişen node'lar (tip, ad, config, retry, timeout) ve bağlantılar. Node'lar id ile eşleşir; yalnızca tuvaldeki yer değiştiyse `layout_changed` |
+| Rollback | `POST /workflows/{id}/rollback` `{"version_id": …, "branch": "main"}` eski bir sürümü yeni sürüm olarak kaydeder, geçmiş silinmez. Başka bir branch'in sürümünü `main`'e almak da aynı uçtur: içerik birleştirilmez, yerine geçer. `base_version_id` eskiyse **409** |
+| Ortamlar | `PUT` / `DELETE /workflows/{id}/environments/{env}` (`development`, `staging`, `production`) ortama bir sürüm atar / ortamı boşaltır; production için admin yetkisi gerekir |
 | Silme | Soft delete; sürümler saklanır |
 | Ağ güvenliği (SSRF) | Ağa çıkan node'lar (HTTP, PostgreSQL, Redis, SMTP) yalnızca genel internet adreslerine gider: loopback, özel ağ, link-local (metadata servisi `169.254.169.254` dahil), IPv6 karşılıkları ve IPv4-mapped adresler reddedilir. Kontrol host adının çözüldüğü IP'lere yapılır ve bağlantı kontrol edilen IP'ye kurulur (DNS rebinding); HTTP'de `Host` başlığı ve TLS adı, SMTP'de sertifika adı korunur. PostgreSQL/Redis IP'ye bağlandığı için TLS sunucu adını doğrulamaz (`sslmode=require` gibi). Redirect izlenmez, ortamdaki proxy ayarı kullanılmaz. Yerel geliştirmede `FLOWCORE_HTTP_NODE_ALLOWED_NETWORKS='["127.0.0.1/32"]'` ile seçilen ağlar açılır |
 | Bilinen eksikler | HTTP, PostgreSQL, Redis ve SMTP node'ları item başına değil çalıştırma başına bir kez çalışır (item başına için Loop); şifreler config'te duruyor, şifreli credential'lar Gün 21'de. Loop adımlarında `$node` yok, yalnızca `$input` ve `$loop` |
@@ -363,7 +367,7 @@ Invoke-RestMethod "$wsUrl/executions/$($run.data.id)" -Headers $auth            
 
 | Uç | Davranış |
 |---|---|
-| `POST /workflows/{id}/execute` | Aktif sürümü arka planda çalıştırır, **202** ve `pending` execution döner. `Idempotency-Key` ile aynı istek tekrar gelirse aynı execution **200** ile döner (execution hâlâ `pending` ise, örneğin ilk istekte kuyruğa iletilemediyse, yeniden başlatılır); anahtar farklı bir istekle kullanılırsa **409** `conflict.idempotency`. Yetki: editor ve üstü |
+| `POST /workflows/{id}/execute` | Aktif sürümü, `env` verilirse o ortamın, `version_id` verilirse o sürümü arka planda çalıştırır, **202** ve `pending` execution döner. `Idempotency-Key` ile aynı istek tekrar gelirse aynı execution **200** ile döner (execution hâlâ `pending` ise, örneğin ilk istekte kuyruğa iletilemediyse, yeniden başlatılır); anahtar farklı bir istekle kullanılırsa **409** `conflict.idempotency`. Yetki: editor ve üstü |
 | `GET /executions` | Yeniden eskiye, cursor sayfalı; `workflow_id` ve `status` filtresi |
 | `GET /executions/{id}` | Durum, input, hata, zaman damgaları |
 | `GET /executions/{id}/nodes` | Bütün node run'lar (retry denemeleri dahil), veri olmadan |
@@ -422,7 +426,7 @@ $env:FLOWCORE_EXECUTION_MODE = "queue"; uv run python -m flowcore.worker
 
 ### Trigger'lar
 
-Webhook, schedule ve event yalnızca **aktif** (`is_active`) workflow'un aktif sürümünü başlatır; manuel çalıştırma her zaman çalışır. Hepsi `queue` modunda çalışan engine'e `fc:control` üzerinden gider.
+Webhook, schedule ve event yalnızca **aktif** (`is_active`) workflow'u, production ortamına atanan sürümüyle başlatır (atanmamışsa aktif sürümle); manuel çalıştırma her zaman çalışır. Hepsi `queue` modunda çalışan engine'e `fc:control` üzerinden gider.
 
 | Trigger | Kullanım |
 |---|---|

@@ -95,15 +95,17 @@ Workspace kapsamı için path seçildi: kural tek, kapsam URL'den okunur (log, l
 | GET | `/api/v1/workspaces/{ws}/workflows/{id}/versions` | Sürüm geçmişi (`?branch=`) | viewer | 5 |
 | GET | `/api/v1/workspaces/{ws}/workflows/{id}/versions/{vid}` | Sürüm tanımı | viewer | 5 |
 | GET | `/api/v1/workspaces/{ws}/workflows/{id}/versions/{a}/diff/{b}` | Yapısal diff | viewer | 18 |
-| GET / POST | `/api/v1/workspaces/{ws}/workflows/{id}/branches` | Branch listele / oluştur | editor | 18 |
-| POST | `/api/v1/workspaces/{ws}/workflows/{id}/rollback` | Önceki sürümü yeni sürüm olarak etkinleştir | editor | 18 |
-| PUT | `/api/v1/workspaces/{ws}/workflows/{id}/environments/{env}` | Ortama sürüm ata | editor / prod: admin | 18 |
+| POST | `/api/v1/workspaces/{ws}/workflows/{id}/versions` | Bir branch'e yeni sürüm kaydet | editor | 18 |
+| GET / POST | `/api/v1/workspaces/{ws}/workflows/{id}/branches` | Branch listele / oluştur | viewer / editor | 18 |
+| POST | `/api/v1/workspaces/{ws}/workflows/{id}/rollback` | Önceki sürümü (veya başka bir branch'inkini) yeni sürüm olarak kaydet | editor | 18 |
+| GET | `/api/v1/workspaces/{ws}/workflows/{id}/environments` | Ortamlar ve sürümleri | viewer | 18 |
+| PUT / DELETE | `/api/v1/workspaces/{ws}/workflows/{id}/environments/{env}` | Ortama sürüm ata / ortamı boşalt | editor / prod: admin | 18 |
 | POST | `/api/v1/workspaces/{ws}/workflows/{id}/simulate` | Simülasyon raporu | editor | 19 |
 
 ### Execution
 | Yöntem | Yol | Açıklama | Yetki | Gün |
 |---|---|---|---|---|
-| POST | `/api/v1/workspaces/{ws}/workflows/{id}/execute` | Manuel çalıştır (`input`, `env`, `Idempotency-Key`) → 202 | editor | 7 |
+| POST | `/api/v1/workspaces/{ws}/workflows/{id}/execute` | Manuel çalıştır (`input`, `env` ya da `version_id`, `Idempotency-Key`) → 202 | editor | 7 |
 | GET | `/api/v1/workspaces/{ws}/executions` | Liste (filtre: workflow, status, tarih) | viewer | 7 |
 | GET | `/api/v1/workspaces/{ws}/executions/{id}` | Durum + özet | viewer | 7 |
 | GET | `/api/v1/workspaces/{ws}/executions/{id}/nodes` | Tüm node_run'lar (attempt'ler dahil) | viewer | 7 |

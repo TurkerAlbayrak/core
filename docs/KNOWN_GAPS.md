@@ -24,4 +24,8 @@ Faz 1–3 sonu (Gün 12) itibarıyla çalışmayan ya da sınırlı çalışan k
 | Onay | Karar bildirimi (e-posta vb.) yok; bekleyen onaylar yalnızca arayüzde ve API'de görünür | Planlanmadı |
 | Onay | Bir çalıştırmayı başlatan kişi yetkisi varsa kendi onayını verebilir; birden çok onay veya belirli kişiye atama yok | Planlanmadı |
 | Onay | Bekleme süresi çalıştırma süresine katılır; ortalama süreyi yükseltir | Performans figürleri (Gün 20) |
+| Sürümler | Branch'ler birleştirilmez (merge yok): bir branch'in sürümünü `main`'e almak `main`'in içeriğinin yerine geçer | Planlanmadı |
+| Sürümler | Branch silinemez ve yeniden adlandırılamaz; sürümler değişmez | Planlanmadı |
+| Sürümler | Ortam atamalarının geçmişi tutulmaz, yalnızca son atama ve yapan görünür | Audit log (Gün 21) |
+| Sürümler | Execution hangi ortamdan başlatıldığını değil, yalnızca sürümünü kaydeder | Planlanmadı |
 | Test | Worker çökmesi süreç içinde canlandırılıyor; gerçek `docker kill` ile denenmedi | Final E2E (Gün 23) |
